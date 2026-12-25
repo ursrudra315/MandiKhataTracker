@@ -10,7 +10,7 @@ type Payment = { id: string; date: string; amount: number; mode: Mode; initial?:
 type Entry = {
   id: string; party: Party; date: string; name: string; village: string
   quantity: string; gross: string; net: string; rate: string; labor: string; bardana: string
-  commission: string; unit: '%' | '₹'; payments: Payment[]
+  commission: string; unit: '%' | '₹'; chargesPerKatta?: boolean; payments: Payment[]
 }
 type Draft = Omit<Entry, 'id' | 'payments'> & { status: Status; paid: string; mode: Mode }
 
@@ -66,8 +66,10 @@ const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 10
 const prices = (entry: Omit<Entry, 'payments' | 'id'>) => {
   const base = round(n(entry.net) * n(entry.rate))
   const commission = round(entry.unit === '%' ? base * n(entry.commission) / 100 : n(entry.commission))
-  const total = round(base + (entry.party === 'Kissan' ? -1 : 1) * (commission + n(entry.labor)) + n(entry.bardana))
-  return { base, commission, total }
+  const labor = entry.chargesPerKatta ? round(n(entry.labor) * n(entry.quantity)) : n(entry.labor)
+  const bardana = entry.chargesPerKatta ? round(n(entry.bardana) * n(entry.quantity)) : n(entry.bardana)
+  const total = round(base + (entry.party === 'Kissan' ? -1 : 1) * (commission + labor) + bardana)
+  return { base, commission, labor, bardana, total }
 }
 const amounts = (entry: Entry) => {
   const price = prices(entry)
@@ -83,11 +85,11 @@ const totals = (entries: Entry[]) => entries.reduce((sum, entry) => {
 const modes: Mode[] = ['Cash', 'UPI', 'Bank']
 const statuses: Status[] = ['Pending', 'Partial', 'Paid']
 const parties: Party[] = ['Kissan', 'Vyapari']
-const blank = (): Draft => ({ party: 'Kissan', date: dateKey(), name: '', village: '', quantity: '', gross: '', net: '', rate: '', labor: '', bardana: '', commission: '', unit: '%', mode: 'Cash', status: 'Pending', paid: '' })
+const blank = (): Draft => ({ party: 'Kissan', date: dateKey(), name: '', village: '', quantity: '', gross: '', net: '', rate: '', labor: '', bardana: '', chargesPerKatta: true, commission: '', unit: '%', mode: 'Cash', status: 'Pending', paid: '' })
 const initialEntries = (): Entry[] => {
   const sample = (id: string, party: Party, name: string, village: string, offset: number, net: string, rate: string, partial: number | 'full', mode: Mode): Entry => {
     const quantity = Math.ceil(n(net) / 50)
-    const entry = { ...blank(), id, date: dateKey(offset), party, name, village, net, rate, gross: String(n(net) + kgPerKatta * quantity), quantity: String(quantity), labor: '600', bardana: '400', commission: '1.5', payments: [] as Payment[] }
+    const entry = { ...blank(), id, date: dateKey(offset), party, name, village, net, rate, gross: String(n(net) + kgPerKatta * quantity), quantity: String(quantity), labor: '12', bardana: '8', commission: '1.5', payments: [] as Payment[] }
     if (partial) entry.payments = [{ id: `${id}-payment`, date: entry.date, amount: partial === 'full' ? prices(entry).total : partial, mode, initial: true }]
     return entry
   }
@@ -119,7 +121,8 @@ const whatsapp = (text: string) => `https://wa.me/?text=${encodeURIComponent(tex
 const parchi = (entry: Entry) => {
   const a = amounts(entry)
   const sign = entry.party === 'Kissan' ? '−' : '+'
-  return whatsapp(`*Mandi Khata · Purchase Parchi*\n${entry.name} (${entry.party}) · ${entry.village}\nDate: ${displayDate(entry.date)}\nQuantity: ${entry.quantity || 0} katta\nGross weight: ${bothWeights(n(entry.gross))}\nNet weight: ${bothWeights(n(entry.net))}\nRate: ${money(n(entry.rate))}/kg\nBase: ${money(a.base)}\nCommission: ${sign}${money(a.commission)}\nLabor: ${sign}${money(n(entry.labor))}\nBardana: +${money(n(entry.bardana))}\n*Final Total: ${money(a.total)}*\nPaid: ${money(a.paid)} (${a.status})\n*Balance Due: ${money(a.due)}*`)
+  const chargeRate = (value: string) => entry.chargesPerKatta ? ` (${money(n(value))}/katta)` : ''
+  return whatsapp(`*Mandi Khata · Purchase Parchi*\n${entry.name} (${entry.party}) · ${entry.village}\nDate: ${displayDate(entry.date)}\nQuantity: ${entry.quantity || 0} katta\nGross weight: ${bothWeights(n(entry.gross))}\nNet weight: ${bothWeights(n(entry.net))}\nRate: ${money(n(entry.rate))}/kg\nBase: ${money(a.base)}\nCommission: ${sign}${money(a.commission)}\nLabor: ${sign}${money(a.labor)}${chargeRate(entry.labor)}\nBardana: +${money(a.bardana)}${chargeRate(entry.bardana)}\n*Final Total: ${money(a.total)}*\nPaid: ${money(a.paid)} (${a.status})\n*Balance Due: ${money(a.due)}*`)
 }
 
 function Badge({ value }: { value: Party | Status }) {
@@ -162,7 +165,9 @@ function LedgerCard({ entry, expanded, toggle, edit, remove, payment }: { entry:
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Stat label="Quantity" value={`${entry.quantity || 0} katta`} /><Stat label="Gross weight" value={weight(n(entry.gross))} detail={weight(n(entry.gross), 'kg')} /><Stat label="Rate" value={`${money(n(entry.rate))}/kg`} />
         <Stat label="Base amount" value={money(a.base)} /><Stat label={`Commission${entry.unit === '%' ? ` (${n(entry.commission)}%)` : ''}`} value={`${sign}${money(a.commission)}`} />
-        <Stat label="Labor" value={`${sign}${money(n(entry.labor))}`} /><Stat label="Bardana" value={`+${money(n(entry.bardana))}`} /><Stat label="Amount paid" value={money(a.paid)} />
+        <Stat label="Labor" value={`${sign}${money(a.labor)}`} detail={entry.chargesPerKatta ? `${money(n(entry.labor))}/katta` : undefined} />
+        <Stat label="Bardana" value={`+${money(a.bardana)}`} detail={entry.chargesPerKatta ? `${money(n(entry.bardana))}/katta` : undefined} />
+        <Stat label="Amount paid" value={money(a.paid)} />
       </dl>
       <div className="rounded-xl bg-paper p-3"><h4 className="text-sm font-bold">Payment history</h4>
         {entry.payments.length ? <ul className="mt-2 space-y-2">{entry.payments.map(p => <li key={p.id} className="flex flex-wrap justify-between gap-x-3 text-sm"><span className="text-muted">{displayDate(p.date)} · {p.mode}</span><strong>{money(p.amount)}</strong></li>)}</ul> : <p className="mt-1 text-sm text-muted">No payments recorded yet.</p>}
@@ -246,7 +251,10 @@ function EntryForm({ draft, update, entries, editing, onSave, cancel }: { draft:
             <p className="mt-1 text-sm text-muted">{keepRecordedNet ? 'Previously saved net weight. Change quantity or gross weight to recalculate.' : <>Gross weight minus 2 kg per katta{deductionKg > 0 && ` · Deduction: ${weight(deductionKg, weightUnit)}`}</>}</p>
             {weights.net && <p className="mt-1 text-sm text-muted">Equivalent: {weight(netKg, weightUnit === 'quintal' ? 'kg' : 'quintal')}</p>}
           </div>
-          {numeric('Rate (₹/kg)', 'rate', true)}{numeric('Labor (₹)', 'labor')}{numeric('Bardana / katta (₹)', 'bardana')}
+          <div className="col-span-2">{numeric('Rate (₹/kg)', 'rate', true)}</div>
+          {numeric(draft.chargesPerKatta ? 'Labor (₹/katta)' : 'Labor total (₹)', 'labor')}
+          {numeric(draft.chargesPerKatta ? 'Bardana (₹/katta)' : 'Bardana total (₹)', 'bardana')}
+          <p className="col-span-2 text-sm text-muted">{draft.chargesPerKatta ? 'Each rate is multiplied by the number of katta.' : 'This older entry has no original katta quantity, so its charges are kept as flat totals.'}</p>
         </div>
       </section>
       <section className={`${card} space-y-3 p-4`}>
@@ -264,7 +272,7 @@ function EntryForm({ draft, update, entries, editing, onSave, cancel }: { draft:
         <fieldset><legend className="mb-2 text-sm font-bold">Payment mode</legend><div className="grid grid-cols-3 gap-2">{modes.map(mode => <button type="button" key={mode} aria-pressed={draft.mode === mode} onClick={() => update({ mode })} className={`min-h-11 rounded-xl border text-sm font-bold ${draft.mode === mode ? 'border-forest bg-mist text-forest' : 'border-line text-muted'}`}>{mode}</button>)}</div></fieldset>
       </section>
       <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-10 rounded-t-2xl border border-line bg-white p-3 shadow-[0_-4px_22px_#213b2414]">
-        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm sm:grid-cols-4">{[['Base', money(a.base)], ['Commission', `${sign}${money(a.commission)}`], ['Labor', `${sign}${money(n(draft.labor))}`], ['Bardana', `+${money(n(draft.bardana))}`]].map(([label, value]) => <div key={label} className="flex flex-wrap justify-between gap-x-1 sm:block"><dt className="text-muted">{label}</dt><dd className="font-bold">{value}</dd></div>)}</dl>
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm sm:grid-cols-4">{[['Base', money(a.base)], ['Commission', `${sign}${money(a.commission)}`], ['Labor', `${sign}${money(a.labor)}`], ['Bardana', `+${money(a.bardana)}`]].map(([label, value]) => <div key={label} className="flex flex-wrap justify-between gap-x-1 sm:block"><dt className="text-muted">{label}</dt><dd className="font-bold">{value}</dd></div>)}</dl>
         <dl className="mt-2 grid grid-cols-2 gap-3 border-t border-line pt-2"><Stat label="Final total" value={money(a.total)} className="text-xl text-forest" /><Stat label="Balance due" value={money(due)} className={`text-xl ${due > 0 ? 'text-danger' : ''}`} /></dl>
         {error && <p role="alert" className="mt-2 text-sm font-bold text-danger">{error}</p>}
         <button className={`${primary} mt-2 w-full`} type="submit">Save Entry <Icon name="arrow" size={17} /></button>
@@ -333,11 +341,11 @@ function Khata({ entries }: { entries: Entry[] }) {
 }
 
 function exportCsv(entries: Entry[]) {
-  const headers = ['Date', 'Name', 'Village', 'Party Type', 'Quantity (katta)', 'Gross Weight (kg)', 'Net Weight (kg)', 'Rate (INR/kg)', 'Base Amount (INR)', 'Commission (INR)', 'Labor (INR)', 'Bardana (INR)', 'Final Total (INR)', 'Amount Paid (INR)', 'Balance Due (INR)', 'Payment Status', 'Payment Modes', 'Gross Weight (quintal)', 'Net Weight (quintal)']
+  const headers = ['Date', 'Name', 'Village', 'Party Type', 'Quantity (katta)', 'Gross Weight (kg)', 'Net Weight (kg)', 'Rate (INR/kg)', 'Base Amount (INR)', 'Commission (INR)', 'Labor (INR)', 'Bardana (INR)', 'Final Total (INR)', 'Amount Paid (INR)', 'Balance Due (INR)', 'Payment Status', 'Payment Modes', 'Gross Weight (quintal)', 'Net Weight (quintal)', 'Labor Rate (INR/katta)', 'Bardana Rate (INR/katta)']
   const rows = entries.map(e => {
     const a = amounts(e)
     const safe = (value: string) => /^[\s]*[=+\-@]|^[\t\r\n]/.test(value) ? `'${value}` : value
-    return [e.date, safe(e.name), safe(e.village), e.party, n(e.quantity), n(e.gross), n(e.net), n(e.rate), a.base, a.commission, n(e.labor), n(e.bardana), a.total, a.paid, a.due, a.status, [...new Set(e.payments.map(p => p.mode))].join(', '), quintals(n(e.gross)), quintals(n(e.net))]
+    return [e.date, safe(e.name), safe(e.village), e.party, n(e.quantity), n(e.gross), n(e.net), n(e.rate), a.base, a.commission, a.labor, a.bardana, a.total, a.paid, a.due, a.status, [...new Set(e.payments.map(p => p.mode))].join(', '), quintals(n(e.gross)), quintals(n(e.net)), e.chargesPerKatta ? n(e.labor) : '', e.chargesPerKatta ? n(e.bardana) : '']
   })
   const csv = [headers, ...rows].map(row => row.map(value => `"${String(value).replaceAll('"', '""')}"`).join(',')).join('\r\n')
   const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8;' }))
@@ -407,7 +415,11 @@ export default function App() {
   }
   function edit(entry: Entry) {
     const first = entry.payments.find(p => p.initial)
-    setDraft({ ...entry, status: amounts(entry).status, paid: first ? String(first.amount) : '', mode: first?.mode ?? 'Cash' })
+    const quantity = n(entry.quantity)
+    const charges = !entry.chargesPerKatta && quantity > 0
+      ? { chargesPerKatta: true, labor: entry.labor ? String(n(entry.labor) / quantity) : '', bardana: entry.bardana ? String(n(entry.bardana) / quantity) : '' }
+      : {}
+    setDraft({ ...entry, ...charges, status: amounts(entry).status, paid: first ? String(first.amount) : '', mode: first?.mode ?? 'Cash' })
     setEditingId(entry.id)
     setTab('New Entry')
     window.scrollTo(0, 0)
