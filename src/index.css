@@ -1,9 +1,32 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap');
 @import 'tailwindcss';
+
+@theme {
+  --font-sans: 'DM Sans', system-ui, sans-serif;
+  --font-display: 'Manrope', 'DM Sans', system-ui, sans-serif;
+  --color-ink: #1b2b21;
+  --color-muted: #526155;
+  --color-forest: #1b4933;
+  --color-paper: #f7f8f0;
+  --color-mist: #e8f0e2;
+  --color-line: #dce3d7;
+  --color-danger: #a13330;
+}
 
 @layer base {
   html {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    min-width: 0;
+    background: #edf0e5;
+    color: var(--color-ink);
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
   }
 
   :where(a, button, input, select, textarea, summary, [role='button'], [role='tab']):focus-visible {

@@ -1,3 +1,437 @@
+import { useEffect, useRef, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
+
+type Party = 'Kissan' | 'Vyapari'
+type Status = 'Pending' | 'Partial' | 'Paid'
+type Mode = 'Cash' | 'UPI' | 'Bank'
+type Tab = 'Ledger' | 'New Entry' | 'Khata' | 'Summary'
+type Payment = { id: string; date: string; amount: number; mode: Mode; initial?: boolean }
+type Entry = {
+  id: string; party: Party; date: string; name: string; village: string
+  quantity: string; gross: string; net: string; rate: string; labor: string; bardana: string
+  commission: string; unit: '%' | '₹'; payments: Payment[]
+}
+type Draft = Omit<Entry, 'id' | 'payments'> & { status: Status; paid: string; mode: Mode }
+
+const paths = {
+  wheat: 'M5 20 19 6M8 17C3 17 3 13 3 11c4 0 6 2 5 6ZM11 14c-5 0-5-4-5-6 4 0 6 2 5 6ZM14 11c-5 0-5-4-5-6 4 0 6 2 5 6ZM17 8c-2-4 0-6 4-7 1 4-1 7-4 7ZM8 17c0 5 4 5 6 5 0-4-2-6-6-5ZM11 14c0 5 4 5 6 5 0-4-2-6-6-5ZM14 11c0 5 4 5 6 5 0-4-2-6-6-5Z',
+  ledger: 'M4 19V5a2 2 0 0 1 2-2h13v18H6a2 2 0 1 1 0-4h13M9 7h6m-6 4h5',
+  wallet: 'M20 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6m19 6h-5a2 2 0 0 0 0 4h5',
+  chart: 'M4 4v16h16M9 15v-4m5 4V7m5 8v-6',
+  plus: 'M12 5v14M5 12h14',
+  search: 'M21 21l-4.4-4.4M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z',
+  calendar: 'M8 3v4m8-4v4M4 10h16M6 5h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z',
+  pin: 'M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 0 1 16 0ZM14.5 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z',
+  down: 'm6 9 6 6 6-6',
+  arrow: 'M5 12h14m-6-6 6 6-6 6',
+  briefcase: 'M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12a20 20 0 0 0 18 0M5 7h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
+  chat: 'M21 11a9 9 0 0 1-9 9 9 9 0 0 1-4-.9L3 21l1.9-5A9 9 0 1 1 21 11Zm-13-1h8m-8 4h5',
+  close: 'm6 6 12 12M18 6 6 18',
+} as const
+
+function Icon({ name, size = 20, className = '' }: { name: keyof typeof paths; size?: number; className?: string }) {
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 ${className}`}><path d={paths[name]} /></svg>
+}
+
+function GrainArt() {
+  return <svg aria-hidden="true" viewBox="0 0 235 185" fill="none" className="pointer-events-none absolute -right-3 bottom-0 h-full w-[48%] max-w-60">
+    <g stroke="#a4b681" opacity=".23"><circle cx="157" cy="97" r="83" /><circle cx="157" cy="97" r="68" /><circle cx="157" cy="97" r="53" /><path d="M157 10v173M71 97h164" strokeDasharray="2 6" /></g>
+    <g stroke="#b2c48c" strokeWidth="1.3" opacity=".88" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M115 182c15-32 32-65 59-123m-44 123c13-24 35-44 65-65m-64 65c1-23-6-48-17-68" />
+      <path d="M174 59c-4-15 4-23 13-28 2 13-2 24-13 28Zm-6 14c-12-5-15-16-12-28 9 6 14 14 12 28Zm-7 15c-12-5-15-16-12-28 9 6 14 14 12 28Zm-7 15c-12-5-15-16-12-28 9 6 14 14 12 28Zm-7 15c-12-5-15-16-12-28 9 6 14 14 12 28Zm21-45c12 2 21-4 25-15-11-1-21 4-25 15Zm-7 15c12 2 21-4 25-15-11-1-21 4-25 15Zm-7 15c12 2 21-4 25-15-11-1-21 4-25 15Zm-7 15c12 2 21-4 25-15-11-1-21 4-25 15Z" />
+      <path d="M195 117c1-11 7-16 18-17-3 10-9 15-18 17Zm-14 10c-5-9-2-16 5-22 3 9 1 16-5 22Zm-12 10c-5-9-2-16 5-22 3 9 1 16-5 22Zm12-10c9 5 17 3 23-4-9-4-17-2-23 4Zm-12 10c9 5 17 3 23-4-9-4-17-2-23 4ZM114 114c-10-3-13-9-13-18 8 3 13 9 13 18Zm5 13c-10 0-16-5-19-13 9 0 16 5 19 13Zm5 14c-10 0-16-5-19-13 9 0 16 5 19 13Zm-5-14c7-5 8-12 4-20-6 5-8 12-4 20Zm5 14c7-5 8-12 4-20-6 5-8 12-4 20Z" />
+      <path d="M116 54v10m-5-5h10m86 20v8m-4-4h8M92 100v8m-4-4h8" opacity=".75" />
+    </g>
+  </svg>
+}
+
+const dateKey = (offset = 0) => {
+  const date = new Date()
+  date.setDate(date.getDate() + offset)
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+const displayDate = (date: string, options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' }) => new Date(`${date}T12:00:00`).toLocaleDateString('en-IN', options)
+const money = (amount: number) => `${amount < 0 ? '−' : ''}₹${Math.abs(amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
+const weight = (amount: number) => `${amount.toLocaleString('en-IN', { maximumFractionDigits: 3 })} kg`
+const n = (value: string) => Number(value) || 0
+const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100
+const prices = (entry: Omit<Entry, 'payments' | 'id'>) => {
+  const base = round(n(entry.net) * n(entry.rate))
+  const commission = round(entry.unit === '%' ? base * n(entry.commission) / 100 : n(entry.commission))
+  const total = round(base + (entry.party === 'Kissan' ? -1 : 1) * (commission + n(entry.labor)) + n(entry.bardana))
+  return { base, commission, total }
+}
+const amounts = (entry: Entry) => {
+  const price = prices(entry)
+  const paid = round(entry.payments.reduce((sum, payment) => sum + payment.amount, 0))
+  const due = round(price.total - paid)
+  const status: Status = due <= 0 ? 'Paid' : paid > 0 ? 'Partial' : 'Pending'
+  return { ...price, paid, due, status }
+}
+const totals = (entries: Entry[]) => entries.reduce((sum, entry) => {
+  const a = amounts(entry)
+  return { purchases: round(sum.purchases + a.total), paid: round(sum.paid + a.paid), pending: round(sum.pending + a.due), net: sum.net + n(entry.net) }
+}, { purchases: 0, paid: 0, pending: 0, net: 0 })
+const modes: Mode[] = ['Cash', 'UPI', 'Bank']
+const statuses: Status[] = ['Pending', 'Partial', 'Paid']
+const parties: Party[] = ['Kissan', 'Vyapari']
+const blank = (): Draft => ({ party: 'Kissan', date: dateKey(), name: '', village: '', quantity: '', gross: '', net: '', rate: '', labor: '', bardana: '', commission: '', unit: '%', mode: 'Cash', status: 'Pending', paid: '' })
+const initialEntries = (): Entry[] => {
+  const sample = (id: string, party: Party, name: string, village: string, offset: number, net: string, rate: string, partial: number | 'full', mode: Mode): Entry => {
+    const entry = { ...blank(), id, date: dateKey(offset), party, name, village, net, rate, gross: String(n(net) + 24), quantity: String(Math.ceil(n(net) / 50)), labor: '600', bardana: '400', commission: '1.5', payments: [] as Payment[] }
+    if (partial) entry.payments = [{ id: `${id}-payment`, date: entry.date, amount: partial === 'full' ? prices(entry).total : partial, mode, initial: true }]
+    return entry
+  }
+  return [
+    sample('demo-1', 'Kissan', 'Ramesh Patel', 'Rampur', 0, '1250', '52', 40000, 'Cash'),
+    sample('demo-2', 'Vyapari', 'Mahesh Traders', 'Indore', 0, '2100', '47', 'full', 'Bank'),
+    sample('demo-3', 'Kissan', 'Suresh Yadav', 'Manpur', -1, '875', '48', 0, 'Cash'),
+    sample('demo-4', 'Kissan', 'Ramesh Patel', 'Rampur', -3, '640', '51', 'full', 'UPI'),
+    sample('demo-5', 'Vyapari', 'Gupta Trading Co.', 'Mhow', -5, '1480', '49', 50000, 'Bank'),
+  ]
+}
+const key = 'mandi-khata-v1'
+const load = () => {
+  try {
+    const raw = localStorage.getItem(key)
+    if (raw) {
+      const result = JSON.parse(raw)
+      if (Array.isArray(result)) return result as Entry[]
+    }
+  } catch { /* fall back to examples */ }
+  return initialEntries()
+}
+
+const card = 'rounded-[18px] border border-line bg-white shadow-[0_2px_3px_#203e2405]'
+const field = 'min-h-11 w-full min-w-0 rounded-xl border border-line bg-paper px-3 py-2 text-base text-ink placeholder:text-muted'
+const primary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-forest px-4 py-2 font-bold text-white hover:bg-[#24543c]'
+const secondary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line bg-white px-3 py-2 text-sm font-bold text-forest hover:bg-mist'
+const whatsapp = (text: string) => `https://wa.me/?text=${encodeURIComponent(text)}`
+const parchi = (entry: Entry) => {
+  const a = amounts(entry)
+  const sign = entry.party === 'Kissan' ? '−' : '+'
+  return whatsapp(`*Mandi Khata · Purchase Parchi*\n${entry.name} (${entry.party}) · ${entry.village}\nDate: ${displayDate(entry.date)}\nQuantity: ${entry.quantity || 0} katta\nGross weight: ${weight(n(entry.gross))}\nNet weight: ${weight(n(entry.net))}\nRate: ${money(n(entry.rate))}\nBase: ${money(a.base)}\nCommission: ${sign}${money(a.commission)}\nLabor: ${sign}${money(n(entry.labor))}\nBardana: +${money(n(entry.bardana))}\n*Final Total: ${money(a.total)}*\nPaid: ${money(a.paid)} (${a.status})\n*Balance Due: ${money(a.due)}*`)
+}
+
+function Badge({ value }: { value: Party | Status }) {
+  const colors = { Kissan: 'bg-[#e9f2e5] text-[#31573a]', Vyapari: 'bg-[#e7effb] text-[#285082]', Pending: 'bg-[#faeae6] text-danger', Partial: 'bg-[#fbefda] text-[#80500c]', Paid: 'bg-[#e9f2e5] text-[#31573a]' }
+  return <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${colors[value]}`}>{!parties.includes(value as Party) && <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />}{value}</span>
+}
+
+function SectionTitle({ eyebrow, title, description }: { eyebrow: string; title: string; description: string }) {
+  return <div className="mb-5">
+    <p className="mb-1.5 flex items-center gap-2 text-xs font-extrabold tracking-[.16em] text-[#4b654c] uppercase"><span aria-hidden="true" className="h-px w-4 bg-[#708a68]" />{eyebrow}</p>
+    <h1 className="font-display text-[2.55rem] leading-[1.03] font-bold tracking-[-.06em]">{title}</h1>
+    <p className="mt-2 text-sm text-muted">{description}</p>
+  </div>
+}
+
+function Stat({ label, value, className = '' }: { label: string; value: string; className?: string }) {
+  return <div className="min-w-0"><dt className="text-sm leading-tight text-muted">{label}</dt><dd className={`mt-1 font-extrabold tracking-tight break-words tabular-nums ${className}`}>{value}</dd></div>
+}
+
+function LedgerCard({ entry, expanded, toggle, edit, remove, payment }: { entry: Entry; expanded: boolean; toggle: () => void; edit: () => void; remove: () => void; payment: () => void }) {
+  const a = amounts(entry)
+  const sign = entry.party === 'Kissan' ? '−' : '+'
+  return <article className={card}>
+    <button type="button" onClick={toggle} aria-expanded={expanded} aria-controls={`details-${entry.id}`} className="block w-full rounded-[18px] p-3.5 text-left sm:p-4">
+      <div className="flex items-start gap-2.5 sm:gap-3">
+        <div className={`grid size-10 shrink-0 place-items-center rounded-xl ${entry.party === 'Kissan' ? 'bg-[#edf3e8] text-[#3d6143]' : 'bg-[#edf2fb] text-[#315786]'}`}><Icon name={entry.party === 'Kissan' ? 'wheat' : 'briefcase'} size={19} /></div>
+        <div className="min-w-0 flex-1"><h3 className="font-display text-lg leading-tight font-bold tracking-tight break-words">{entry.name}</h3>
+          <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-muted"><Icon name="pin" size={13} /> {entry.village} <span aria-hidden="true">·</span> <time dateTime={entry.date}>{displayDate(entry.date)}</time></p>
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-1 min-[410px]:flex-row"><Badge value={entry.party} /><Badge value={a.status} /></div>
+      </div>
+      <dl className="mt-3.5 grid grid-cols-[1fr_1fr_1fr_auto] items-end gap-2 border-t border-[#e9ebe4] pt-3 sm:gap-3">
+        <Stat label="Net weight" value={weight(n(entry.net))} />
+        <Stat label="Final total" value={money(a.total)} />
+        <Stat label="Balance due" value={money(a.due)} className={a.due > 0 ? 'text-danger' : 'text-forest'} />
+        <span className="grid size-7 place-items-center self-center rounded-full bg-paper text-muted"><Icon name="down" size={16} className={expanded ? 'rotate-180' : ''} /></span>
+      </dl>
+    </button>
+    <div id={`details-${entry.id}`} hidden={!expanded} className="space-y-4 border-t border-line px-4 py-4">
+      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <Stat label="Quantity" value={`${entry.quantity || 0} katta`} /><Stat label="Gross weight" value={weight(n(entry.gross))} /><Stat label="Rate" value={money(n(entry.rate))} />
+        <Stat label="Base amount" value={money(a.base)} /><Stat label={`Commission${entry.unit === '%' ? ` (${n(entry.commission)}%)` : ''}`} value={`${sign}${money(a.commission)}`} />
+        <Stat label="Labor" value={`${sign}${money(n(entry.labor))}`} /><Stat label="Bardana" value={`+${money(n(entry.bardana))}`} /><Stat label="Amount paid" value={money(a.paid)} />
+      </dl>
+      <div className="rounded-xl bg-paper p-3"><h4 className="text-sm font-bold">Payment history</h4>
+        {entry.payments.length ? <ul className="mt-2 space-y-2">{entry.payments.map(p => <li key={p.id} className="flex flex-wrap justify-between gap-x-3 text-sm"><span className="text-muted">{displayDate(p.date)} · {p.mode}</span><strong>{money(p.amount)}</strong></li>)}</ul> : <p className="mt-1 text-sm text-muted">No payments recorded yet.</p>}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {a.due > 0 && <button type="button" className={`${primary} text-sm`} onClick={payment}><Icon name="plus" size={16} /> Record Payment</button>}
+        <a className={secondary} href={parchi(entry)} target="_blank" rel="noreferrer"><Icon name="chat" size={16} /> Share on WhatsApp</a>
+        <button type="button" className={secondary} onClick={edit}>Edit</button><button type="button" className={`${secondary} text-danger`} onClick={remove}>Delete</button>
+      </div>
+    </div>
+  </article>
+}
+
+function Input({ label, value, onChange, type = 'text', numeric = false, required = false, placeholder }: { label: string; value: string; onChange: (value: string) => void; type?: string; numeric?: boolean; required?: boolean; placeholder?: string }) {
+  return <label className="block min-w-0 text-sm font-bold">{label}<input className={`${field} mt-1.5 font-medium`} type={numeric ? 'number' : type} inputMode={numeric ? 'decimal' : undefined} min={numeric ? 0 : undefined} step={numeric ? 'any' : undefined} placeholder={placeholder ?? (numeric ? '0' : undefined)} value={value} required={required} onChange={e => onChange(e.target.value)} /></label>
+}
+
+function EntryForm({ draft, update, entries, editing, onSave, cancel }: { draft: Draft; update: (patch: Partial<Draft>) => void; entries: Entry[]; editing?: Entry; onSave: (payment: number) => void; cancel: () => void }) {
+  const [error, setError] = useState('')
+  const [suggest, setSuggest] = useState(false)
+  const a = prices(draft)
+  const laterPaid = round(editing?.payments.filter(p => !p.initial).reduce((sum, p) => sum + p.amount, 0) ?? 0)
+  const first = draft.status === 'Paid' ? Math.max(0, round(a.total - laterPaid)) : draft.status === 'Pending' ? 0 : round(n(draft.paid))
+  const paid = round(first + laterPaid)
+  const due = round(a.total - paid)
+  const sign = draft.party === 'Kissan' ? '−' : '+'
+  const suggestions = [...new Map(entries.filter(e => e.name.toLowerCase().includes(draft.name.trim().toLowerCase())).map(e => [`${e.name.toLowerCase()}|${e.village.toLowerCase()}`, e])).values()].slice(0, 5)
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    if (!draft.name.trim() || !draft.village.trim()) return setError('Enter a name and village.')
+    if (n(draft.net) <= 0 || n(draft.rate) <= 0) return setError('Net weight and rate must be greater than zero.')
+    if (a.total < 0) return setError('Charges cannot make the final total negative.')
+    if (due < 0) return setError('Amount paid cannot exceed the final total.')
+    if (draft.status === 'Pending' && paid > 0) return setError('This entry already has recorded payments. Select Partial or Paid.')
+    if (draft.status === 'Partial' && (paid <= 0 || due <= 0)) return setError('Enter a partial payment greater than zero and less than the final total.')
+    setError('')
+    onSave(first)
+  }
+  const numeric = (label: string, k: 'quantity' | 'gross' | 'net' | 'rate' | 'labor' | 'bardana' | 'commission', required = false) => <Input key={k} label={label} value={draft[k]} onChange={value => update({ [k]: value })} numeric required={required} />
+  return <>
+    <SectionTitle eyebrow="Purchase register" title={editing ? 'Edit entry' : 'New entry'} description="Record a mandi purchase and its payment in one place." />
+    <form onSubmit={submit} className="space-y-3">
+      <section className={`${card} space-y-4 p-4`}>
+        <div className="grid grid-cols-2 gap-2 rounded-2xl bg-paper p-1" aria-label="Party type" role="group">
+          {parties.map(p => <button key={p} type="button" aria-pressed={draft.party === p} onClick={() => update({ party: p })} className={`flex min-h-12 items-center justify-center gap-2 rounded-xl font-bold ${draft.party === p ? p === 'Kissan' ? 'bg-forest text-white' : 'bg-[#285082] text-white' : p === 'Kissan' ? 'text-forest' : 'text-[#285082]'}`}><Icon name={p === 'Kissan' ? 'wheat' : 'briefcase'} size={18} />{p}</button>)}
+        </div>
+        <Input label="Date" type="date" value={draft.date} onChange={date => update({ date })} required />
+        <div className="grid grid-cols-2 gap-3">
+          <div className="relative min-w-0" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setSuggest(false) }}>
+            <label className="block text-sm font-bold">Name<input className={`${field} mt-1.5 font-medium`} value={draft.name} required autoComplete="off" placeholder="Party name" onFocus={() => setSuggest(true)} onKeyDown={e => { if (e.key === 'Escape') setSuggest(false) }} onChange={e => { update({ name: e.target.value }); setSuggest(true) }} /></label>
+            {suggest && draft.name.trim() && suggestions.length > 0 && <ul aria-label="Matching parties" className="absolute inset-x-0 top-full z-10 mt-1 rounded-xl border border-line bg-white shadow-lg">{suggestions.map(e => <li key={e.id}><button type="button" className="min-h-11 w-full rounded-xl px-3 py-2 text-left text-sm hover:bg-mist" onClick={() => { update({ name: e.name, village: e.village }); setSuggest(false) }}><strong>{e.name}</strong><span className="block text-muted">{e.village}</span></button></li>)}</ul>}
+          </div>
+          <Input label="Village" value={draft.village} onChange={village => update({ village })} required placeholder="Village name" />
+        </div>
+      </section>
+      <section className={`${card} p-4`}><h2 className="mb-3 font-display text-lg font-bold">Purchase details</h2>
+        <div className="grid grid-cols-2 gap-3">{numeric('Quantity (katta)', 'quantity')}{numeric('Gross weight (kg)', 'gross')}{numeric('Net weight (kg)', 'net', true)}{numeric('Rate (₹)', 'rate', true)}{numeric('Labor (₹)', 'labor')}{numeric('Bardana / katta (₹)', 'bardana')}</div>
+      </section>
+      <section className={`${card} space-y-3 p-4`}>
+        <div className="flex items-center justify-between gap-2"><h2 className="font-display text-lg font-bold">Variable commission</h2>
+          <div className="flex gap-1 rounded-xl bg-paper p-1" role="group" aria-label="Commission unit">{(['%', '₹'] as const).map(unit => <button type="button" key={unit} aria-label={unit === '%' ? 'Percentage' : 'Rupees'} aria-pressed={draft.unit === unit} onClick={() => update({ unit, commission: draft.unit !== unit && draft.commission ? String(unit === '₹' ? a.commission : a.base ? round(a.commission / a.base * 100) : 0) : draft.commission })} className={`size-11 rounded-lg font-bold ${draft.unit === unit ? 'bg-forest text-white' : 'text-forest'}`}>{unit}</button>)}</div>
+        </div>
+        <div className="grid grid-cols-4 gap-2">{['1', '1.5', '2', '2.5'].map(c => <button type="button" key={c} aria-pressed={draft.unit === '%' && draft.commission === c} className={`min-h-11 rounded-xl border px-1 text-sm font-bold ${draft.unit === '%' && draft.commission === c ? 'border-forest bg-mist text-forest' : 'border-line text-muted'}`} onClick={() => update({ unit: '%', commission: c })}>{c}%</button>)}</div>
+        {numeric(`Custom commission (${draft.unit})`, 'commission')}
+        <p className="text-sm text-muted" aria-live="polite">Commission amount <strong className="ml-1 text-ink">{money(a.commission)}</strong>{draft.unit === '%' && ' on the base amount'}</p>
+      </section>
+      <section className={`${card} space-y-3 p-4`}><h2 className="font-display text-lg font-bold">Payment</h2>
+        <div className="grid grid-cols-3 gap-2" role="group" aria-label="Payment status">{statuses.map(status => <button type="button" key={status} aria-pressed={draft.status === status} onClick={() => update({ status })} className={`min-h-11 rounded-xl border text-sm font-bold ${draft.status === status ? 'border-forest bg-mist text-forest' : 'border-line text-muted'}`}>{status}</button>)}</div>
+        <label className="block text-sm font-bold">{laterPaid ? 'Initial amount paid (₹)' : 'Amount paid (₹)'}<input className={`${field} mt-1.5 font-medium`} type="number" inputMode="decimal" step="any" min="0" required={draft.status === 'Partial' && !laterPaid} placeholder="0" readOnly={draft.status !== 'Partial'} value={draft.status === 'Partial' ? draft.paid : first} onChange={e => update({ paid: e.target.value })} /></label>
+        {laterPaid > 0 && <p className="text-sm text-muted">Later payments of {money(laterPaid)} are included in the balance calculation below.</p>}
+        <fieldset><legend className="mb-2 text-sm font-bold">Payment mode</legend><div className="grid grid-cols-3 gap-2">{modes.map(mode => <button type="button" key={mode} aria-pressed={draft.mode === mode} onClick={() => update({ mode })} className={`min-h-11 rounded-xl border text-sm font-bold ${draft.mode === mode ? 'border-forest bg-mist text-forest' : 'border-line text-muted'}`}>{mode}</button>)}</div></fieldset>
+      </section>
+      <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-10 rounded-t-2xl border border-line bg-white p-3 shadow-[0_-4px_22px_#213b2414]">
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm sm:grid-cols-4">{[['Base', money(a.base)], ['Commission', `${sign}${money(a.commission)}`], ['Labor', `${sign}${money(n(draft.labor))}`], ['Bardana', `+${money(n(draft.bardana))}`]].map(([label, value]) => <div key={label} className="flex flex-wrap justify-between gap-x-1 sm:block"><dt className="text-muted">{label}</dt><dd className="font-bold">{value}</dd></div>)}</dl>
+        <dl className="mt-2 grid grid-cols-2 gap-3 border-t border-line pt-2"><Stat label="Final total" value={money(a.total)} className="text-xl text-forest" /><Stat label="Balance due" value={money(due)} className={`text-xl ${due > 0 ? 'text-danger' : ''}`} /></dl>
+        {error && <p role="alert" className="mt-2 text-sm font-bold text-danger">{error}</p>}
+        <button className={`${primary} mt-2 w-full`} type="submit">Save Entry <Icon name="arrow" size={17} /></button>
+        {editing && <button type="button" onClick={cancel} className="min-h-11 w-full text-sm font-bold text-muted">Cancel edit</button>}
+      </div>
+    </form>
+  </>
+}
+
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = ref.current
+    dialog?.showModal()
+    return () => dialog?.close()
+  }, [])
+  return <dialog ref={ref} aria-labelledby="modal-title" onCancel={e => { e.preventDefault(); onClose() }} onClick={e => { if (e.target === e.currentTarget) onClose() }} className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md rounded-[22px] border border-line bg-white p-0 text-ink shadow-2xl backdrop:bg-[#13271bbb]">
+    <div className="p-5"><div className="mb-3 flex items-center justify-between gap-2"><h2 id="modal-title" className="font-display text-2xl font-bold">{title}</h2><button type="button" aria-label="Close dialog" className="grid size-11 place-items-center rounded-full bg-paper" onClick={onClose}><Icon name="close" /></button></div>{children}</div>
+  </dialog>
+}
+
+function PaymentForm({ entry, save }: { entry: Entry; save: (payment: Payment) => void }) {
+  const [date, setDate] = useState(() => dateKey())
+  const [amount, setAmount] = useState('')
+  const [mode, setMode] = useState<Mode>('Cash')
+  const [error, setError] = useState('')
+  const due = amounts(entry).due
+  return <form className="space-y-3" onSubmit={e => {
+    e.preventDefault()
+    const value = round(n(amount))
+    if (value <= 0 || value > due) return setError(`Enter a payment greater than ₹0 and no more than ${money(due)}.`)
+    save({ id: crypto.randomUUID(), date, amount: value, mode })
+  }}>
+    <p className="text-sm text-muted">{entry.name} · Balance due <strong className="text-danger">{money(due)}</strong></p>
+    <Input label="Payment date" value={date} onChange={setDate} type="date" required />
+    <Input label="Amount (₹)" value={amount} onChange={setAmount} numeric required />
+    <button type="button" className={secondary} onClick={() => { setAmount(String(due)); setError('') }}>Use full balance</button>
+    <label className="block text-sm font-bold">Payment mode<select className={`${field} mt-1.5`} value={mode} onChange={e => setMode(e.target.value as Mode)}>{modes.map(m => <option key={m}>{m}</option>)}</select></label>
+    {error && <p role="alert" className="text-sm font-bold text-danger">{error}</p>}
+    <button type="submit" className={`${primary} w-full`}>Save Payment</button>
+  </form>
+}
+
+function Empty({ text }: { text: string }) {
+  return <div className={`${card} py-9 text-center text-sm text-muted`}><Icon name="ledger" className="mx-auto mb-2 text-forest" />{text}</div>
+}
+
+function Khata({ entries }: { entries: Entry[] }) {
+  const groups = new Map<string, Entry[]>()
+  entries.forEach(e => {
+    const id = JSON.stringify([e.name.trim().toLowerCase(), e.village.trim().toLowerCase()])
+    groups.set(id, [...(groups.get(id) ?? []), e])
+  })
+  const accounts = [...groups.entries()].map(([id, group]) => ({ id, group, ...totals(group) })).sort((a, b) => b.pending - a.pending)
+  return <>
+    <SectionTitle eyebrow="Party accounts" title="Khata balances" description="Track what’s been paid and what’s still due, party by party." />
+    <div className="space-y-3">{accounts.length === 0 && <Empty text="Party balances will appear after your first entry." />}{accounts.map(({ id, group, purchases, paid, pending }) => {
+      const [{ name, village }] = group
+      return <article className={`${card} p-4`} key={id}>
+        <div className="flex items-center gap-3"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-mist text-forest"><Icon name="wallet" size={18} /></div><div className="min-w-0"><h2 className="font-display text-lg font-bold break-words">{name}</h2><p className="text-sm text-muted">{village} · {group.length} {group.length === 1 ? 'entry' : 'entries'}</p></div></div>
+        <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-line pt-3"><Stat label="Total purchases" value={money(purchases)} /><Stat label="Total paid" value={money(paid)} /><Stat label="Net pending" value={money(pending)} className={pending > 0 ? 'text-danger' : 'text-forest'} /></dl>
+        {pending > 0 && <a href={whatsapp(`*Mandi Khata · Payment Reminder*\nHello ${name}, your outstanding balance for ${village} is *${money(pending)}*.\nTotal purchases: ${money(purchases)}\nTotal paid: ${money(paid)}\nThank you.`)} target="_blank" rel="noreferrer" className={`${secondary} mt-3`}><Icon name="chat" size={17} /> WhatsApp Reminder</a>}
+      </article>
+    })}</div>
+  </>
+}
+
+function exportCsv(entries: Entry[]) {
+  const headers = ['Date', 'Name', 'Village', 'Party Type', 'Quantity (katta)', 'Gross Weight (kg)', 'Net Weight (kg)', 'Rate (INR)', 'Base Amount (INR)', 'Commission (INR)', 'Labor (INR)', 'Bardana (INR)', 'Final Total (INR)', 'Amount Paid (INR)', 'Balance Due (INR)', 'Payment Status', 'Payment Modes']
+  const rows = entries.map(e => {
+    const a = amounts(e)
+    const safe = (value: string) => /^[\s]*[=+\-@]|^[\t\r\n]/.test(value) ? `'${value}` : value
+    return [e.date, safe(e.name), safe(e.village), e.party, n(e.quantity), n(e.gross), n(e.net), n(e.rate), a.base, a.commission, n(e.labor), n(e.bardana), a.total, a.paid, a.due, a.status, [...new Set(e.payments.map(p => p.mode))].join(', ')]
+  })
+  const csv = [headers, ...rows].map(row => row.map(value => `"${String(value).replaceAll('"', '""')}"`).join(',')).join('\r\n')
+  const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8;' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `mandi-khata-${dateKey()}.csv`
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function Summary({ entries }: { entries: Entry[] }) {
+  const t = totals(entries)
+  return <>
+    <SectionTitle eyebrow="Mandi overview" title="Summary" description="Your purchases, payments, and balances at a glance." />
+    <dl className="grid grid-cols-2 gap-3">{([
+      ['Total purchases', money(t.purchases), 'ledger'], ['Total paid', money(t.paid), 'wallet'], ['Total pending balance', money(t.pending), 'wallet'], ['Total net weight', weight(t.net), 'wheat'],
+    ] as const).map(([label, value, icon]) => <div key={label} className={`${card} p-4`}><div className="mb-3 grid size-10 place-items-center rounded-xl bg-mist text-forest"><Icon name={icon} size={18} /></div><Stat label={label} value={value} className={`text-xl ${label === 'Total pending balance' && t.pending > 0 ? 'text-danger' : 'text-forest'}`} /></div>)}</dl>
+    <section className={`${card} mt-3 p-4`}><h2 className="font-display text-lg font-bold">Kissan / Vyapari split</h2><p className="mt-1 text-sm text-muted">Share of total purchase value</p>
+      <div className="mt-4 flex h-3 overflow-hidden rounded-full bg-paper" aria-hidden="true">{parties.map((p, i) => <div key={p} className={i ? 'bg-[#436c9e]' : 'bg-[#467650]'} style={{ width: `${t.purchases ? totals(entries.filter(e => e.party === p)).purchases / t.purchases * 100 : 0}%` }} />)}</div>
+      <div className="mt-4 grid grid-cols-2 gap-3">{parties.map(p => { const list = entries.filter(e => e.party === p); return <div key={p}><Badge value={p} /><p className="mt-1.5 font-bold break-words">{money(totals(list).purchases)}</p><p className="text-sm text-muted">{list.length} {list.length === 1 ? 'entry' : 'entries'}</p></div> })}</div>
+    </section>
+    <button type="button" className={`${primary} mt-4 w-full`} onClick={() => exportCsv(entries)}><Icon name="download" size={18} /> Export to CSV</button>
+  </>
+}
+
+const filters = ['All', 'Kissan', 'Vyapari', 'Pending/Partial', 'Paid', 'Today'] as const
+type Filter = typeof filters[number]
+const navigation = [{ name: 'Ledger', icon: 'ledger' }, { name: 'New Entry', icon: 'plus' }, { name: 'Khata', icon: 'wallet' }, { name: 'Summary', icon: 'chart' }] as const
+
 export default function App() {
-  return <div className="min-h-screen flex items-center justify-center"></div>
+  const [entries, setEntries] = useState(load)
+  const [tab, setTab] = useState<Tab>('Ledger')
+  const [filter, setFilter] = useState<Filter>('All')
+  const [query, setQuery] = useState('')
+  const [expanded, setExpanded] = useState('')
+  const [editingId, setEditingId] = useState('')
+  const [draft, setDraft] = useState(blank)
+  const [modal, setModal] = useState<{ type: 'pay' | 'delete'; id: string } | null>(null)
+  const [notice, setNotice] = useState('')
+  const [storageError, setStorageError] = useState(false)
+
+  useEffect(() => {
+    try { localStorage.setItem(key, JSON.stringify(entries)); setStorageError(false) }
+    catch { setStorageError(true) }
+  }, [entries])
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(''), 3200)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+
+  const current = entries.find(e => e.id === editingId)
+  const selected = entries.find(e => e.id === modal?.id)
+  const overview = totals(entries)
+  const today = dateKey()
+  const matching = entries.filter(e => {
+    const status = amounts(e).status
+    const match = filter === 'All' || filter === e.party || (filter === 'Today' && e.date === today) || (filter === 'Paid' && status === 'Paid') || (filter === 'Pending/Partial' && status !== 'Paid')
+    return match && `${e.name} ${e.village}`.toLowerCase().includes(query.trim().toLowerCase())
+  }).sort((a, b) => b.date.localeCompare(a.date))
+
+  function go(next: Tab) {
+    if (next === tab) return
+    if (next === 'New Entry') { setEditingId(''); setDraft(blank()) }
+    setTab(next)
+    window.scrollTo(0, 0)
+  }
+  function edit(entry: Entry) {
+    const first = entry.payments.find(p => p.initial)
+    setDraft({ ...entry, status: amounts(entry).status, paid: first ? String(first.amount) : '', mode: first?.mode ?? 'Cash' })
+    setEditingId(entry.id)
+    setTab('New Entry')
+    window.scrollTo(0, 0)
+  }
+  function save(value: number) {
+    const { status: _status, mode, paid: _paid, ...data } = draft
+    const first = current?.payments.find(p => p.initial)
+    const payments = [...(value > 0 ? [{ id: first?.id ?? crypto.randomUUID(), date: first?.date ?? draft.date, mode, amount: value, initial: true }] : []), ...(current?.payments.filter(p => !p.initial) ?? [])]
+    const entry = { ...data, name: draft.name.trim(), village: draft.village.trim(), payments, id: current?.id ?? crypto.randomUUID() }
+    setEntries(prev => current ? prev.map(e => e.id === current.id ? entry : e) : [entry, ...prev])
+    setEditingId('')
+    setQuery('')
+    setFilter('All')
+    setExpanded(entry.id)
+    setNotice(current ? 'Entry updated.' : 'Entry saved to the ledger.')
+    go('Ledger')
+  }
+
+  return <div className="min-h-dvh bg-[radial-gradient(#d8dfd0_0.75px,transparent_0.75px)] bg-size-[22px_22px] sm:px-4">
+    <div className="mx-auto min-h-dvh max-w-[560px] bg-paper shadow-[0_0_52px_#263d2310] sm:border-x sm:border-[#e1e6da]">
+      <header className="flex items-center justify-between gap-2 border-b border-line bg-[#fcfcf7] px-4 py-3.5 sm:px-6">
+        <div className="flex min-w-0 items-center gap-2.5"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-forest text-[#dce9c7]"><Icon name="wheat" size={22} /></div><div className="min-w-0"><p className="font-display text-xl leading-tight font-extrabold tracking-[-.045em]">Mandi Khata<span className="text-[#52734f]">.</span></p><p className="hidden text-xs font-bold tracking-[.10em] text-muted uppercase min-[370px]:block">Purchase tracker</p></div></div>
+        <div className="flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-paper px-2.5 py-1.5 text-xs font-bold text-[#415844]"><Icon name="calendar" size={14} /><time dateTime={today}>{displayDate(today, { day: 'numeric', month: 'short', weekday: 'short' })}</time></div>
+      </header>
+      <main className="px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 sm:pt-7">
+        {storageError && <p role="alert" className="mb-4 text-sm font-bold text-danger">Local storage is unavailable. Changes will not survive a reload.</p>}
+        {tab === 'Ledger' && <>
+          <SectionTitle eyebrow="Purchase register" title="Purchase ledger" description="Keep every mandi purchase and payment in order." />
+          <section aria-label="Ledger totals" className="relative isolate overflow-hidden rounded-[20px] border border-[#244d37] bg-[#163d2a] px-4 py-4 text-white shadow-[0_5px_14px_#1b462b20] sm:px-5">
+            <GrainArt />
+            <div className="relative">
+              <p className="flex items-center gap-2 text-xs font-extrabold tracking-[.15em] text-[#dce9c9] uppercase"><span className="grid size-6 place-items-center rounded-full bg-[#315440]"><Icon name="wallet" size={14} /></span> Total balance due</p>
+              <p className="mt-1.5 font-display text-[clamp(2rem,8vw,2.6rem)] leading-none font-bold tracking-[-.05em] break-words tabular-nums">{money(overview.pending)}</p>
+              <dl className="mt-3.5 flex w-fit max-w-full flex-wrap gap-x-5 gap-y-2 border-t border-[#6a886d] pt-2.5 sm:gap-x-7"><div><dt className="text-sm text-[#dce9c9]">Total purchases</dt><dd className="font-bold tabular-nums">{money(overview.purchases)}</dd></div><div><dt className="text-sm text-[#dce9c9]">Total paid</dt><dd className="font-bold tabular-nums">{money(overview.paid)}</dd></div></dl>
+            </div>
+          </section>
+          <div className="sticky top-0 z-10 -mx-1.5 bg-paper/98 px-1.5 pt-4 pb-2">
+            <div className="flex min-h-11 items-center gap-2.5 rounded-xl border border-line bg-white px-3 text-muted focus-within:border-forest"><Icon name="search" size={19} /><input type="search" aria-label="Search by name or village" placeholder="Search name or village..." value={query} onChange={e => setQuery(e.target.value)} className="min-h-11 w-full min-w-0 bg-transparent text-base text-ink placeholder:text-muted" /></div>
+            <div aria-label="Filter ledger" role="group" className="mt-2 flex flex-wrap gap-x-1.5">{filters.map(f => <button type="button" key={f} aria-pressed={filter === f} onClick={() => setFilter(f)} className="min-h-11 rounded-full text-sm font-bold"><span className={`block rounded-full border px-2.5 py-1.5 sm:px-3 ${filter === f ? 'border-forest bg-forest text-white' : 'border-line bg-white text-[#3c5140] hover:bg-mist'}`}>{f}</span></button>)}</div>
+          </div>
+          <div className="mt-1 mb-2.5 flex flex-wrap items-center justify-between gap-1"><h2 className="font-display text-xl font-extrabold tracking-tight">{filter === 'All' && !query.trim() ? 'Recent entries' : 'Ledger entries'}</h2><span className="rounded-full bg-[#e8eee0] px-2.5 py-1 text-xs font-extrabold text-[#3f5741]">{matching.length} {matching.length === 1 ? 'entry' : 'entries'}</span></div>
+          <div className="space-y-2.5">{matching.length === 0 ? <Empty text={entries.length ? 'No entries match your search or filters.' : 'No purchases yet. Add a new entry to get started.'} /> : matching.map(entry => <LedgerCard key={entry.id} entry={entry} expanded={expanded === entry.id} toggle={() => setExpanded(expanded === entry.id ? '' : entry.id)} edit={() => edit(entry)} remove={() => setModal({ type: 'delete', id: entry.id })} payment={() => setModal({ type: 'pay', id: entry.id })} />)}</div>
+          {entries.some(e => e.id.startsWith('demo-')) && <p className="mt-4 text-sm text-muted">Sample purchases are included to show how the ledger works. You can edit or delete them.</p>}
+        </>}
+        {tab === 'New Entry' && <EntryForm key={editingId || 'new'} draft={draft} update={patch => setDraft(prev => ({ ...prev, ...patch }))} entries={entries} editing={current} onSave={save} cancel={() => go('Ledger')} />}
+        {tab === 'Khata' && <Khata entries={entries} />}
+        {tab === 'Summary' && <Summary entries={entries} />}
+      </main>
+      <nav aria-label="Main navigation" className="fixed inset-x-0 bottom-0 z-20 mx-auto grid max-w-[560px] grid-cols-4 items-end gap-1 border border-line bg-[#fcfcf7] px-2 pt-1.5 pb-[calc(.35rem+env(safe-area-inset-bottom))] shadow-[0_-5px_25px_#1b402011] sm:px-4">
+        {navigation.map(({ name, icon }) => <button type="button" key={name} aria-current={tab === name ? 'page' : undefined} onClick={() => go(name)} className={`relative flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-0.5 py-1 text-xs font-extrabold sm:text-sm ${name === 'New Entry' || tab === name ? 'text-forest' : 'text-muted'}`}>
+          <span className={name === 'New Entry' ? '-mt-4 grid size-11 place-items-center rounded-2xl border-2 border-[#fcfcf7] bg-forest text-white shadow-[0_3px_9px_#193e3355]' : `grid h-7 w-11 place-items-center rounded-xl ${tab === name ? 'bg-mist' : ''}`}><Icon name={icon} size={name === 'New Entry' ? 23 : 19} /></span>{name}
+        </button>)}
+      </nav>
+      <div role="status" className={notice ? 'fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-30 mx-auto w-fit max-w-[calc(100%-2rem)] rounded-xl bg-forest px-4 py-2.5 text-sm font-bold text-white shadow-lg' : 'sr-only'}>{notice}</div>
+      {selected && modal?.type === 'pay' && <Modal title="Record payment" onClose={() => setModal(null)}><PaymentForm entry={selected} save={payment => {
+        setEntries(prev => prev.map(e => e.id === selected.id ? { ...e, payments: [...e.payments, payment] } : e))
+        setModal(null)
+        setNotice('Payment recorded.')
+      }} /></Modal>}
+      {selected && modal?.type === 'delete' && <Modal title="Delete entry?" onClose={() => setModal(null)}><p className="text-sm text-muted">The purchase for <strong>{selected.name}</strong> and its payment history will be deleted from this browser.</p><div className="mt-4 flex justify-end gap-2"><button className={secondary} type="button" onClick={() => setModal(null)}>Cancel</button><button className={`${primary} bg-danger hover:bg-[#812624]`} type="button" onClick={() => { setEntries(prev => prev.filter(e => e.id !== selected.id)); setModal(null); setNotice('Entry deleted.') }}>Delete Entry</button></div></Modal>}
+    </div>
+  </div>
 }
