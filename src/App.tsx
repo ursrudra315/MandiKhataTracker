@@ -33,6 +33,8 @@ const paths = {
   download: 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
   chat: 'M21 11a9 9 0 0 1-9 9 9 9 0 0 1-4-.9L3 21l1.9-5A9 9 0 1 1 21 11Zm-13-1h8m-8 4h5',
   print: 'M6 8V3h12v5M6 17H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6zm12-3h1',
+  moon: 'M20.9 13.35A9 9 0 1 1 10.65 3.1 7 7 0 0 0 20.9 13.35Z',
+  sun: 'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19m12-7a5 5 0 1 1-10 0 5 5 0 0 1 10 0Z',
   close: 'm6 6 12 12M18 6 6 18',
 } as const
 
@@ -95,6 +97,11 @@ const statuses: Status[] = ['Pending', 'Partial', 'Paid']
 const parties: Party[] = ['Kissan', 'Vyapari']
 const blank = (direction: Direction = 'purchase'): Draft => ({ direction, party: direction === 'sale' ? 'Vyapari' : 'Kissan', date: dateKey(), name: '', village: '', goods: '', quantity: '', gross: '', net: '', rate: '', labor: '', bardana: '', chargesPerKatta: true, commission: '', unit: '%', mode: 'Cash', status: 'Pending', paid: '' })
 const key = 'mandi-khata-v1'
+const themeKey = 'mandi-khata-theme'
+function loadTheme(): boolean {
+  try { return localStorage.getItem(themeKey) === 'dark' }
+  catch { return false }
+}
 const sampleIds = new Set(['demo-1', 'demo-2', 'demo-3', 'demo-4', 'demo-5'])
 const load = (): Entry[] => {
   try {
@@ -107,10 +114,10 @@ const load = (): Entry[] => {
   return []
 }
 
-const card = 'rounded-[18px] border border-line bg-white shadow-[0_2px_3px_#203e2405]'
+const card = 'rounded-[18px] border border-line bg-surface shadow-[0_2px_3px_#203e2405]'
 const field = 'min-h-11 w-full min-w-0 rounded-xl border border-line bg-paper px-3 py-2 text-base text-ink placeholder:text-muted'
-const primary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-forest px-4 py-2 font-bold text-white hover:bg-[#24543c]'
-const secondary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line bg-white px-3 py-2 text-sm font-bold text-forest hover:bg-mist'
+const primary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-action px-4 py-2 font-bold text-white hover:bg-action-hover'
+const secondary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-sm font-bold text-forest hover:bg-mist'
 const whatsapp = (text: string) => `https://wa.me/?text=${encodeURIComponent(text)}`
 const receipt = (entry: Entry): KhataDocument => {
   const a = amounts(entry)
@@ -138,7 +145,7 @@ const documentText = (doc: KhataDocument) => [
 ].join('\n\n')
 
 function DocumentView({ doc }: { doc: KhataDocument }) {
-  return <article className="space-y-4 rounded-2xl border border-line bg-white p-4 text-ink print:rounded-none print:border-0 print:p-0">
+  return <article className="space-y-4 rounded-2xl border border-line bg-surface p-4 text-ink print:rounded-none print:border-0 print:p-0">
     <header className="border-b border-line pb-3"><p className="text-sm font-extrabold text-forest">Mandi Khata</p><h2 className="font-display text-2xl font-extrabold tracking-tight">{doc.title}</h2><p className="mt-1 text-sm text-muted">{doc.subtitle}</p></header>
     {doc.sections.map(({ title, rows }, i) => <section key={i} className="print:break-inside-avoid">
       <h3 className="border-b border-line pb-1.5 text-sm font-extrabold text-forest">{title}</h3>
@@ -166,13 +173,13 @@ function DocumentActions({ doc }: { doc: KhataDocument }) {
 }
 
 function Badge({ value }: { value: Party | Status }) {
-  const colors = { Kissan: 'bg-[#e9f2e5] text-[#31573a]', Vyapari: 'bg-[#e7effb] text-[#285082]', Pending: 'bg-[#faeae6] text-danger', Partial: 'bg-[#fbefda] text-[#80500c]', Paid: 'bg-[#e9f2e5] text-[#31573a]' }
+  const colors = { Kissan: 'bg-success-surface text-forest', Vyapari: 'bg-blue-surface text-blue-text', Pending: 'bg-danger-surface text-danger', Partial: 'bg-warning-surface text-warning-text', Paid: 'bg-success-surface text-forest' }
   return <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${colors[value]}`}>{!parties.includes(value as Party) && <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />}{value}</span>
 }
 
 function SectionTitle({ eyebrow, title, description }: { eyebrow: string; title: string; description: string }) {
   return <div className="mb-5">
-    <p className="mb-1.5 flex items-center gap-2 text-xs font-extrabold tracking-[.16em] text-[#4b654c] uppercase"><span aria-hidden="true" className="h-px w-4 bg-[#708a68]" />{eyebrow}</p>
+    <p className="mb-1.5 flex items-center gap-2 text-xs font-extrabold tracking-[.16em] text-forest uppercase"><span aria-hidden="true" className="h-px w-4 bg-forest" />{eyebrow}</p>
     <h1 className="font-display text-[2.55rem] leading-[1.03] font-bold tracking-[-.06em]">{title}</h1>
     <p className="mt-2 text-sm text-muted">{description}</p>
   </div>
@@ -189,14 +196,14 @@ function LedgerCard({ entry, expanded, toggle, edit, remove, payment, openReceip
   return <article className={card}>
     <button type="button" onClick={toggle} aria-expanded={expanded} aria-controls={`details-${entry.id}`} className="block w-full rounded-[18px] p-3.5 text-left sm:p-4">
       <div className="flex items-start gap-2.5 sm:gap-3">
-        <div className={`grid size-10 shrink-0 place-items-center rounded-xl ${entry.party === 'Kissan' ? 'bg-[#edf3e8] text-[#3d6143]' : 'bg-[#edf2fb] text-[#315786]'}`}><Icon name={entry.party === 'Kissan' ? 'wheat' : 'briefcase'} size={19} /></div>
+        <div className={`grid size-10 shrink-0 place-items-center rounded-xl ${entry.party === 'Kissan' ? 'bg-mist text-forest' : 'bg-blue-surface text-blue-text'}`}><Icon name={entry.party === 'Kissan' ? 'wheat' : 'briefcase'} size={19} /></div>
         <div className="min-w-0 flex-1"><h3 className="font-display text-lg leading-tight font-bold tracking-tight break-words">{entry.name}</h3>
           <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-muted"><Icon name="pin" size={13} /> {entry.village} <span aria-hidden="true">·</span> <time dateTime={entry.date}>{displayDate(entry.date)}</time></p>
           {entry.goods && <p className="mt-0.5 text-sm wrap-break-word text-muted">{entry.goods}</p>}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1 min-[410px]:flex-row"><Badge value={entry.party} /><Badge value={a.status} /></div>
       </div>
-      <dl className="mt-3.5 grid grid-cols-[1fr_1fr_1fr_auto] items-start gap-2 border-t border-[#e9ebe4] pt-3 sm:gap-3">
+      <dl className="mt-3.5 grid grid-cols-[1fr_1fr_1fr_auto] items-start gap-2 border-t border-line pt-3 sm:gap-3">
         <Stat label="Net weight" value={weight(n(entry.net))} detail={weight(n(entry.net), 'kg')} />
         <Stat label="Final total" value={money(a.total)} />
         <Stat label={sale ? 'Due from buyer' : 'Balance due'} value={money(a.due)} className={a.due > 0 ? 'text-danger' : 'text-forest'} />
@@ -267,14 +274,14 @@ function EntryForm({ draft, update, entries, editing, onSave, cancel }: { draft:
     <form onSubmit={submit} className="space-y-3">
       <section className={`${card} space-y-4 p-4`}>
         {!editing && <div className="grid grid-cols-2 gap-2" role="group" aria-label="Transaction type">{(['purchase', 'sale'] as const).map(direction => <button type="button" key={direction} aria-pressed={isSale(draft) === (direction === 'sale')} onClick={() => { if ((direction === 'sale') !== sale) update({ direction, party: direction === 'sale' ? 'Vyapari' : 'Kissan' }) }} className={`min-h-11 rounded-xl border text-sm font-bold capitalize ${isSale(draft) === (direction === 'sale') ? 'border-forest bg-mist text-forest' : 'border-line text-muted'}`}>{direction}</button>)}</div>}
-        {sale ? <p className="rounded-xl bg-[#edf2fb] px-3 py-2.5 text-sm text-[#285082]"><strong>Vyapari calculation:</strong> commission, labor, and bardana are added to the base.</p> : <div className="grid grid-cols-2 gap-2 rounded-2xl bg-paper p-1" aria-label="Party type" role="group">
-          {parties.map(p => <button key={p} type="button" aria-pressed={draft.party === p} onClick={() => update({ party: p })} className={`flex min-h-12 items-center justify-center gap-2 rounded-xl font-bold ${draft.party === p ? p === 'Kissan' ? 'bg-forest text-white' : 'bg-[#285082] text-white' : p === 'Kissan' ? 'text-forest' : 'text-[#285082]'}`}><Icon name={p === 'Kissan' ? 'wheat' : 'briefcase'} size={18} />{p}</button>)}
+        {sale ? <p className="rounded-xl bg-blue-surface px-3 py-2.5 text-sm text-blue-text"><strong>Vyapari calculation:</strong> commission, labor, and bardana are added to the base.</p> : <div className="grid grid-cols-2 gap-2 rounded-2xl bg-paper p-1" aria-label="Party type" role="group">
+          {parties.map(p => <button key={p} type="button" aria-pressed={draft.party === p} onClick={() => update({ party: p })} className={`flex min-h-12 items-center justify-center gap-2 rounded-xl font-bold ${draft.party === p ? p === 'Kissan' ? 'bg-action text-white' : 'bg-[#285082] text-white' : p === 'Kissan' ? 'text-forest' : 'text-blue-text'}`}><Icon name={p === 'Kissan' ? 'wheat' : 'briefcase'} size={18} />{p}</button>)}
         </div>}
         <Input label="Date" type="date" value={draft.date} onChange={date => update({ date })} required />
         <div className="grid grid-cols-2 gap-3">
           <div className="relative min-w-0" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setSuggest(false) }}>
             <label className="block text-sm font-bold">{sale ? 'Buyer name' : 'Supplier name'}<input className={`${field} mt-1.5 font-medium`} value={draft.name} required autoComplete="off" placeholder={sale ? 'Sold to' : 'Purchased from'} onFocus={() => setSuggest(true)} onKeyDown={e => { if (e.key === 'Escape') setSuggest(false) }} onChange={e => { update({ name: e.target.value }); setSuggest(true) }} /></label>
-            {suggest && draft.name.trim() && suggestions.length > 0 && <ul aria-label="Matching parties" className="absolute inset-x-0 top-full z-10 mt-1 rounded-xl border border-line bg-white shadow-lg">{suggestions.map(e => <li key={e.id}><button type="button" className="min-h-11 w-full rounded-xl px-3 py-2 text-left text-sm hover:bg-mist" onClick={() => { update({ name: e.name, village: e.village }); setSuggest(false) }}><strong>{e.name}</strong><span className="block text-muted">{e.village}</span></button></li>)}</ul>}
+            {suggest && draft.name.trim() && suggestions.length > 0 && <ul aria-label="Matching parties" className="absolute inset-x-0 top-full z-10 mt-1 rounded-xl border border-line bg-surface shadow-lg">{suggestions.map(e => <li key={e.id}><button type="button" className="min-h-11 w-full rounded-xl px-3 py-2 text-left text-sm hover:bg-mist" onClick={() => { update({ name: e.name, village: e.village }); setSuggest(false) }}><strong>{e.name}</strong><span className="block text-muted">{e.village}</span></button></li>)}</ul>}
           </div>
           <Input label="Village" value={draft.village} onChange={village => update({ village })} required placeholder="Village name" />
         </div>
@@ -287,7 +294,7 @@ function EntryForm({ draft, update, entries, editing, onSave, cancel }: { draft:
               if (unit === weightUnit) return
               setGrossInput(grossInput ? String(unit === 'kg' ? grossKg : quintals(grossKg)) : '')
               setWeightUnit(unit)
-            }} className={`min-h-11 min-w-11 rounded-lg px-2.5 text-sm font-bold ${weightUnit === unit ? 'bg-forest text-white' : 'text-forest'}`}>{unit === 'quintal' ? 'Quintal' : 'kg'}</button>)}
+            }} className={`min-h-11 min-w-11 rounded-lg px-2.5 text-sm font-bold ${weightUnit === unit ? 'bg-action text-white' : 'text-forest'}`}>{unit === 'quintal' ? 'Quintal' : 'kg'}</button>)}
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3">
@@ -306,7 +313,7 @@ function EntryForm({ draft, update, entries, editing, onSave, cancel }: { draft:
       </section>
       <section className={`${card} space-y-3 p-4`}>
         <div className="flex items-center justify-between gap-2"><h2 className="font-display text-lg font-bold">Variable commission</h2>
-          <div className="flex gap-1 rounded-xl bg-paper p-1" role="group" aria-label="Commission unit">{(['%', '₹'] as const).map(unit => <button type="button" key={unit} aria-label={unit === '%' ? 'Percentage' : 'Rupees'} aria-pressed={draft.unit === unit} onClick={() => update({ unit, commission: draft.unit !== unit && draft.commission ? String(unit === '₹' ? a.commission : a.base ? round(a.commission / a.base * 100) : 0) : draft.commission })} className={`size-11 rounded-lg font-bold ${draft.unit === unit ? 'bg-forest text-white' : 'text-forest'}`}>{unit}</button>)}</div>
+          <div className="flex gap-1 rounded-xl bg-paper p-1" role="group" aria-label="Commission unit">{(['%', '₹'] as const).map(unit => <button type="button" key={unit} aria-label={unit === '%' ? 'Percentage' : 'Rupees'} aria-pressed={draft.unit === unit} onClick={() => update({ unit, commission: draft.unit !== unit && draft.commission ? String(unit === '₹' ? a.commission : a.base ? round(a.commission / a.base * 100) : 0) : draft.commission })} className={`size-11 rounded-lg font-bold ${draft.unit === unit ? 'bg-action text-white' : 'text-forest'}`}>{unit}</button>)}</div>
         </div>
         <div className="grid grid-cols-4 gap-2">{['1', '1.5', '2', '2.5'].map(c => <button type="button" key={c} aria-pressed={draft.unit === '%' && draft.commission === c} className={`min-h-11 rounded-xl border px-1 text-sm font-bold ${draft.unit === '%' && draft.commission === c ? 'border-forest bg-mist text-forest' : 'border-line text-muted'}`} onClick={() => update({ unit: '%', commission: c })}>{c}%</button>)}</div>
         {numeric(`Custom commission (${draft.unit})`, 'commission')}
@@ -318,7 +325,7 @@ function EntryForm({ draft, update, entries, editing, onSave, cancel }: { draft:
         {laterPaid > 0 && <p className="text-sm text-muted">Later payments of {money(laterPaid)} are included in the balance calculation below.</p>}
         <fieldset><legend className="mb-2 text-sm font-bold">Payment mode</legend><div className="grid grid-cols-3 gap-2">{modes.map(mode => <button type="button" key={mode} aria-pressed={draft.mode === mode} onClick={() => update({ mode })} className={`min-h-11 rounded-xl border text-sm font-bold ${draft.mode === mode ? 'border-forest bg-mist text-forest' : 'border-line text-muted'}`}>{mode}</button>)}</div></fieldset>
       </section>
-      <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-10 rounded-t-2xl border border-line bg-white p-3 shadow-[0_-4px_22px_#213b2414]">
+      <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-10 rounded-t-2xl border border-line bg-surface p-3 shadow-[0_-4px_22px_#213b2414]">
         <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm sm:grid-cols-4">{[['Base', money(a.base)], ['Commission', `${sign}${money(a.commission)}`], ['Labor', `${sign}${money(a.labor)}`], ['Bardana', `+${money(a.bardana)}`]].map(([label, value]) => <div key={label} className="flex flex-wrap justify-between gap-x-1 sm:block"><dt className="text-muted">{label}</dt><dd className="font-bold">{value}</dd></div>)}</dl>
         <dl className="mt-2 grid grid-cols-2 gap-3 border-t border-line pt-2"><Stat label="Final total" value={money(a.total)} className="text-xl text-forest" /><Stat label={sale ? 'Due from buyer' : 'Balance due'} value={money(due)} className={`text-xl ${due > 0 ? 'text-danger' : ''}`} /></dl>
         {error && <p role="alert" className="mt-2 text-sm font-bold text-danger">{error}</p>}
@@ -336,7 +343,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
     dialog?.showModal()
     return () => dialog?.close()
   }, [])
-  return <dialog ref={ref} aria-labelledby="modal-title" onCancel={e => { e.preventDefault(); onClose() }} onClick={e => { if (e.target === e.currentTarget) onClose() }} className="fixed inset-0 m-auto max-h-[88dvh] w-[calc(100%-2rem)] max-w-md rounded-[22px] border border-line bg-white p-0 text-ink shadow-2xl backdrop:bg-[#13271bbb] print:hidden">
+  return <dialog ref={ref} aria-labelledby="modal-title" onCancel={e => { e.preventDefault(); onClose() }} onClick={e => { if (e.target === e.currentTarget) onClose() }} className="fixed inset-0 m-auto max-h-[88dvh] w-[calc(100%-2rem)] max-w-md rounded-[22px] border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-[#13271bbb] print:hidden">
     <div className="p-5"><div className="mb-3 flex items-center justify-between gap-2"><h2 id="modal-title" className="font-display text-2xl font-bold">{title}</h2><button type="button" aria-label="Close dialog" className="grid size-11 place-items-center rounded-full bg-paper" onClick={onClose}><Icon name="close" /></button></div>{children}</div>
   </dialog>
 }
@@ -376,6 +383,16 @@ function groupedAccounts(entries: Entry[]) {
   return [...groups.entries()].map(([id, group]) => ({ id, group, ...totals(group) })).sort((a, b) => b.pending - a.pending)
 }
 
+function outstandingAccounts(entries: Entry[], sale: boolean) {
+  return groupedAccounts(entries.filter(e => isSale(e) === sale)).filter(account => account.pending > 0)
+}
+
+function balanceReminder({ group: [{ name, village }], purchases, paid, pending }: ReturnType<typeof groupedAccounts>[number], sale: boolean) {
+  return whatsapp(sale
+    ? `*Mandi Khata · Payment Reminder*\nHello ${name}, your outstanding balance for goods purchased in ${village} is *${money(pending)}*.\nTotal sales: ${money(purchases)}\nPayments received: ${money(paid)}\nPlease arrange payment of the remaining balance. Thank you.`
+    : `*Mandi Khata · Supplier Balance*\nHello ${name}, the balance we owe you for purchases in ${village} is *${money(pending)}*.\nTotal purchases: ${money(purchases)}\nAlready paid: ${money(paid)}\nThank you.`)
+}
+
 function registerDocument(entries: Entry[], sale: boolean): KhataDocument {
   const sum = totals(entries)
   return {
@@ -399,7 +416,7 @@ function DebitCredit({ entries, openDocument }: { entries: Entry[]; openDocument
   const sides = ([
     { title: 'Debit · Due from buyers', explanation: 'Buyers who still owe you for sales.', sale: true },
     { title: 'Credit · Due to suppliers', explanation: 'Suppliers you still owe for purchases.', sale: false },
-  ] as const).map(side => ({ ...side, accounts: groupedAccounts(entries.filter(e => isSale(e) === side.sale)).filter(a => a.pending > 0) }))
+  ] as const).map(side => ({ ...side, accounts: outstandingAccounts(entries, side.sale) }))
   const sideTotal = (accounts: ReturnType<typeof groupedAccounts>) => round(accounts.reduce((sum, item) => sum + item.pending, 0))
   const statement: KhataDocument = {
     title: 'Debit / Credit statement', subtitle: `Outstanding balances as of ${displayDate(dateKey())}`,
@@ -409,15 +426,20 @@ function DebitCredit({ entries, openDocument }: { entries: Entry[]; openDocument
   }
   return <>
     <SectionTitle eyebrow="Outstanding accounts" title="Debit / Credit" description="See who owes you for sales and whom you owe for purchases." />
-    <button className={`${secondary} mb-4`} type="button" onClick={() => openDocument(statement)}><Icon name="print" size={17} /> Print / Share Statement</button>
+    <button className={secondary} type="button" onClick={() => openDocument(statement)}><Icon name="print" size={17} /> Print / Share Statement</button>
+    <p className="mt-2 mb-4 text-sm text-muted">WhatsApp opens a prepared message. Choose the recipient and send it there.</p>
     <div className="space-y-4">{sides.map(({ title, explanation, accounts, sale }) => <section key={title} className={`${card} p-4`}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1"><h2 className="font-display text-lg font-extrabold">{title}</h2><strong className={sale ? 'text-forest' : 'text-danger'}>{money(sideTotal(accounts))}</strong></div>
       <p className="mt-1 text-sm text-muted">{explanation}</p>
-      {accounts.length ? <ul className="mt-3 divide-y divide-line border-t border-line">{accounts.map(({ id, group, pending }) => {
+      {accounts.length ? <ul className="mt-3 divide-y divide-line border-t border-line">{accounts.map(account => {
+        const { id, group, pending } = account
         const [party] = group
-        return <li className="flex flex-wrap items-center justify-between gap-2 py-2.5" key={id}>
+        return <li className="space-y-2 py-3" key={id}>
           <div className="min-w-0"><p className="font-bold wrap-break-word">{party.name}</p><p className="text-sm text-muted">{party.village} · {money(pending)} {sale ? 'to receive' : 'to pay'}</p></div>
-          <button className={secondary} type="button" onClick={() => openDocument({ ...registerDocument(group, sale), title: sale ? 'Buyer statement' : 'Supplier statement', subtitle: `${party.name} · ${party.village}` })}>View Statement</button>
+          <div className="flex flex-wrap gap-2">
+            <a href={balanceReminder(account, sale)} target="_blank" rel="noreferrer" className={secondary}><Icon name="chat" size={17} /> {sale ? 'WhatsApp Reminder' : 'Share Balance on WhatsApp'}</a>
+            <button className={secondary} type="button" onClick={() => openDocument({ ...registerDocument(group, sale), title: sale ? 'Buyer statement' : 'Supplier statement', subtitle: `${party.name} · ${party.village}` })}>View Statement</button>
+          </div>
         </li>
       })}</ul> : <p className="mt-3 rounded-xl bg-paper px-3 py-2.5 text-sm text-muted">No outstanding {sale ? 'buyer' : 'supplier'} balances.</p>}
     </section>)}</div>
@@ -429,12 +451,13 @@ function Khata({ entries, openDocument }: { entries: Entry[]; openDocument: (doc
   return <>
     <SectionTitle eyebrow="Party accounts" title="Khata balances" description="Track what’s been paid and what’s still due, party by party." />
     <button type="button" className={`${secondary} mb-4`} onClick={() => openDocument(registerDocument(entries, false))}><Icon name="print" size={17} /> Print / Share Purchases</button>
-    <div className="space-y-3">{accounts.length === 0 && <Empty text="Party balances will appear after your first entry." />}{accounts.map(({ id, group, purchases, paid, pending }) => {
+    <div className="space-y-3">{accounts.length === 0 && <Empty text="Party balances will appear after your first entry." />}{accounts.map(account => {
+      const { id, group, purchases, paid, pending } = account
       const [{ name, village }] = group
       return <article className={`${card} p-4`} key={id}>
         <div className="flex items-center gap-3"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-mist text-forest"><Icon name="wallet" size={18} /></div><div className="min-w-0"><h2 className="font-display text-lg font-bold break-words">{name}</h2><p className="text-sm text-muted">{village} · {group.length} {group.length === 1 ? 'entry' : 'entries'}</p></div></div>
         <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-line pt-3"><Stat label="Total purchases" value={money(purchases)} /><Stat label="Total paid" value={money(paid)} /><Stat label="Net pending" value={money(pending)} className={pending > 0 ? 'text-danger' : 'text-forest'} /></dl>
-        {pending > 0 && <a href={whatsapp(`*Mandi Khata · Supplier Balance*\nHello ${name}, the balance we owe you for purchases in ${village} is *${money(pending)}*.\nTotal purchases: ${money(purchases)}\nTotal paid: ${money(paid)}\nThank you.`)} target="_blank" rel="noreferrer" className={`${secondary} mt-3`}><Icon name="chat" size={17} /> WhatsApp Reminder</a>}
+        {pending > 0 && <a href={balanceReminder(account, false)} target="_blank" rel="noreferrer" className={`${secondary} mt-3`}><Icon name="chat" size={17} /> Share Balance on WhatsApp</a>}
       </article>
     })}</div>
   </>
@@ -491,6 +514,7 @@ const registers = [{ tab: 'Ledger', name: 'Purchases', icon: 'ledger' }, { tab: 
 
 export default function App() {
   const [entries, setEntries] = useState(load)
+  const [darkMode, setDarkMode] = useState(loadTheme)
   const [tab, setTab] = useState<Tab>('Ledger')
   const [filter, setFilter] = useState<Filter>('All')
   const [query, setQuery] = useState('')
@@ -506,6 +530,11 @@ export default function App() {
     try { localStorage.setItem(key, JSON.stringify(entries)); setStorageError(false) }
     catch { setStorageError(true) }
   }, [entries])
+  useEffect(() => {
+    const theme = darkMode ? 'dark' : 'light'
+    document.documentElement.dataset.theme = theme
+    try { localStorage.setItem(themeKey, theme) } catch { /* The toggle still works for this visit. */ }
+  }, [darkMode])
   useEffect(() => {
     if (!notice) return
     const timer = window.setTimeout(() => setNotice(''), 3200)
@@ -556,13 +585,16 @@ export default function App() {
     go(isSale(entry) ? 'Sales' : 'Ledger')
   }
 
-  return <><div className={`min-h-dvh bg-[radial-gradient(#d8dfd0_0.75px,transparent_0.75px)] bg-size-[22px_22px] sm:px-4 ${doc ? 'print:hidden' : ''}`}>
-    <div className="mx-auto min-h-dvh max-w-[560px] bg-paper shadow-[0_0_52px_#263d2310] sm:border-x sm:border-[#e1e6da]">
-      <header className="flex items-center justify-between gap-2 border-b border-line bg-[#fcfcf7] px-4 py-3.5 sm:px-6">
-        <div className="flex min-w-0 items-center gap-2.5"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-forest text-[#dce9c7]"><Icon name="wheat" size={22} /></div><div className="min-w-0"><p className="font-display text-xl leading-tight font-extrabold tracking-[-.045em]">Mandi Khata<span className="text-[#52734f]">.</span></p><p className="hidden text-xs font-bold tracking-[.10em] text-muted uppercase min-[370px]:block">Trading register</p></div></div>
-        <div className="flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-paper px-2.5 py-1.5 text-xs font-bold text-[#415844]"><Icon name="calendar" size={14} /><time dateTime={today}>{displayDate(today, { day: 'numeric', month: 'short', weekday: 'short' })}</time></div>
+  return <><div className={`min-h-dvh bg-[radial-gradient(var(--color-dot)_0.75px,transparent_0.75px)] bg-size-[22px_22px] sm:px-4 ${doc ? 'print:hidden' : ''}`}>
+    <div className="mx-auto min-h-dvh max-w-[560px] bg-paper shadow-[0_0_52px_#263d2310] sm:border-x sm:border-line">
+      <header className="flex items-center justify-between gap-2 border-b border-line bg-chrome px-4 py-3.5 sm:px-6">
+        <div className="flex min-w-0 items-center gap-2.5"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-action text-[#dce9c7]"><Icon name="wheat" size={22} /></div><div className="min-w-0"><p className="font-display text-xl leading-tight font-extrabold tracking-[-.045em]">Mandi Khata<span className="text-forest">.</span></p><p className="hidden text-xs font-bold tracking-[.10em] text-muted uppercase min-[370px]:block">Trading register</p></div></div>
+        <div className="flex shrink-0 items-center gap-2">
+          <div className="hidden items-center gap-1.5 rounded-full border border-line bg-paper px-2.5 py-1.5 text-xs font-bold text-forest min-[400px]:flex"><Icon name="calendar" size={14} /><time dateTime={today}>{displayDate(today, { day: 'numeric', month: 'short', weekday: 'short' })}</time></div>
+          <button type="button" aria-label="Dark mode" aria-pressed={darkMode} title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => setDarkMode(previous => !previous)} className="grid size-11 place-items-center rounded-xl border border-line bg-surface text-forest hover:bg-mist print:hidden"><Icon name={darkMode ? 'sun' : 'moon'} size={19} /></button>
+        </div>
       </header>
-      <nav aria-label="Business registers" className="grid grid-cols-3 gap-1 border-b border-line bg-[#fcfcf7] px-3 py-1.5 sm:gap-2 sm:px-6 print:hidden">
+      <nav aria-label="Business registers" className="grid grid-cols-3 gap-1 border-b border-line bg-chrome px-3 py-1.5 sm:gap-2 sm:px-6 print:hidden">
         {registers.map(item => {
           const active = tab === item.tab || (tab === 'New Entry' && item.tab === (isSale(draft) ? 'Sales' : 'Ledger'))
           return <button key={item.tab} type="button" aria-current={active ? 'page' : undefined} onClick={() => go(item.tab)} className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-1.5 text-sm font-bold ${active ? 'bg-mist text-forest' : 'text-muted hover:bg-paper'}`}><Icon name={item.icon} size={16} className="hidden min-[380px]:block" />{item.name}</button>
@@ -585,10 +617,10 @@ export default function App() {
             <button type="button" className={secondary} onClick={() => setDoc(registerDocument(matching, salesView))}><Icon name="print" size={17} /> Print / Share List</button>
           </div>
           <div className="sticky top-0 z-10 -mx-1.5 bg-paper/98 px-1.5 pt-4 pb-2 print:hidden">
-            <div className="flex min-h-11 items-center gap-2.5 rounded-xl border border-line bg-white px-3 text-muted focus-within:border-forest"><Icon name="search" size={19} /><input type="search" aria-label="Search by name, village, or goods" placeholder="Search name, village, or goods..." value={query} onChange={e => setQuery(e.target.value)} className="min-h-11 w-full min-w-0 bg-transparent text-base text-ink placeholder:text-muted" /></div>
-            <div aria-label="Filter ledger" role="group" className="mt-2 flex flex-wrap gap-x-1.5">{filters.filter(f => !salesView || (f !== 'Vyapari' && f !== 'Kissan')).map(f => <button type="button" key={f} aria-pressed={filter === f} onClick={() => setFilter(f)} className="min-h-11 rounded-full text-sm font-bold"><span className={`block rounded-full border px-2.5 py-1.5 sm:px-3 ${filter === f ? 'border-forest bg-forest text-white' : 'border-line bg-white text-[#3c5140] hover:bg-mist'}`}>{f}</span></button>)}</div>
+            <div className="flex min-h-11 items-center gap-2.5 rounded-xl border border-line bg-surface px-3 text-muted focus-within:border-forest"><Icon name="search" size={19} /><input type="search" aria-label="Search by name, village, or goods" placeholder="Search name, village, or goods..." value={query} onChange={e => setQuery(e.target.value)} className="min-h-11 w-full min-w-0 bg-transparent text-base text-ink placeholder:text-muted" /></div>
+            <div aria-label="Filter ledger" role="group" className="mt-2 flex flex-wrap gap-x-1.5">{filters.filter(f => !salesView || (f !== 'Vyapari' && f !== 'Kissan')).map(f => <button type="button" key={f} aria-pressed={filter === f} onClick={() => setFilter(f)} className="min-h-11 rounded-full text-sm font-bold"><span className={`block rounded-full border px-2.5 py-1.5 sm:px-3 ${filter === f ? 'border-action bg-action text-white' : 'border-line bg-surface text-muted hover:bg-mist'}`}>{f}</span></button>)}</div>
           </div>
-          <div className="mt-1 mb-2.5 flex flex-wrap items-center justify-between gap-1"><h2 className="font-display text-xl font-extrabold tracking-tight">{filter === 'All' && !query.trim() ? 'Recent entries' : 'Ledger entries'}</h2><span className="rounded-full bg-[#e8eee0] px-2.5 py-1 text-xs font-extrabold text-[#3f5741]">{matching.length} {matching.length === 1 ? 'entry' : 'entries'}</span></div>
+          <div className="mt-1 mb-2.5 flex flex-wrap items-center justify-between gap-1"><h2 className="font-display text-xl font-extrabold tracking-tight">{filter === 'All' && !query.trim() ? 'Recent entries' : 'Ledger entries'}</h2><span className="rounded-full bg-mist px-2.5 py-1 text-xs font-extrabold text-forest">{matching.length} {matching.length === 1 ? 'entry' : 'entries'}</span></div>
           <div className="space-y-2.5">{matching.length === 0 ? <Empty text={registerEntries.length ? 'No entries match your search or filters.' : salesView ? 'No sales yet. Add a sale to start tracking buyers and amounts due.' : 'No purchases yet. Add a new entry to get started.'} /> : matching.map(entry => <LedgerCard key={entry.id} entry={entry} expanded={expanded === entry.id} toggle={() => setExpanded(expanded === entry.id ? '' : entry.id)} edit={() => edit(entry)} remove={() => setModal({ type: 'delete', id: entry.id })} payment={() => setModal({ type: 'pay', id: entry.id })} openReceipt={() => setDoc(receipt(entry))} />)}</div>
         </>}
         {tab === 'New Entry' && <EntryForm key={editingId || 'new'} draft={draft} update={patch => setDraft(prev => ({ ...prev, ...patch }))} entries={entries} editing={current} onSave={save} cancel={() => go(isSale(draft) ? 'Sales' : 'Ledger')} />}
@@ -596,19 +628,19 @@ export default function App() {
         {tab === 'Khata' && <Khata entries={entries.filter(e => !isSale(e))} openDocument={setDoc} />}
         {tab === 'Summary' && <Summary entries={entries} openDocument={setDoc} />}
       </main>
-      <nav aria-label="Main navigation" className="fixed inset-x-0 bottom-0 z-20 mx-auto grid max-w-[560px] grid-cols-4 items-end gap-1 border border-line bg-[#fcfcf7] px-2 pt-1.5 pb-[calc(.35rem+env(safe-area-inset-bottom))] shadow-[0_-5px_25px_#1b402011] sm:px-4 print:hidden">
+      <nav aria-label="Main navigation" className="fixed inset-x-0 bottom-0 z-20 mx-auto grid max-w-[560px] grid-cols-4 items-end gap-1 border border-line bg-chrome px-2 pt-1.5 pb-[calc(.35rem+env(safe-area-inset-bottom))] shadow-[0_-5px_25px_#1b402011] sm:px-4 print:hidden">
         {navigation.map(({ name, icon }) => <button type="button" key={name} aria-current={tab === name ? 'page' : undefined} onClick={() => go(name)} className={`relative flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-0.5 py-1 text-xs font-extrabold sm:text-sm ${name === 'New Entry' || tab === name ? 'text-forest' : 'text-muted'}`}>
-          <span className={name === 'New Entry' ? '-mt-4 grid size-11 place-items-center rounded-2xl border-2 border-[#fcfcf7] bg-forest text-white shadow-[0_3px_9px_#193e3355]' : `grid h-7 w-11 place-items-center rounded-xl ${tab === name ? 'bg-mist' : ''}`}><Icon name={icon} size={name === 'New Entry' ? 23 : 19} /></span>{name}
+          <span className={name === 'New Entry' ? '-mt-4 grid size-11 place-items-center rounded-2xl border-2 border-chrome bg-action text-white shadow-[0_3px_9px_#193e3355]' : `grid h-7 w-11 place-items-center rounded-xl ${tab === name ? 'bg-mist' : ''}`}><Icon name={icon} size={name === 'New Entry' ? 23 : 19} /></span>{name}
         </button>)}
       </nav>
-      <div role="status" className={notice ? 'fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-30 mx-auto w-fit max-w-[calc(100%-2rem)] rounded-xl bg-forest px-4 py-2.5 text-sm font-bold text-white shadow-lg' : 'sr-only'}>{notice}</div>
+      <div role="status" className={notice ? 'fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-30 mx-auto w-fit max-w-[calc(100%-2rem)] rounded-xl bg-action px-4 py-2.5 text-sm font-bold text-white shadow-lg' : 'sr-only'}>{notice}</div>
       {doc && <Modal title="Print or share" onClose={() => setDoc(null)}><div className="space-y-3"><DocumentActions doc={doc} /><DocumentView doc={doc} /></div></Modal>}
       {selected && modal?.type === 'pay' && <Modal title={isSale(selected) ? 'Record payment received' : 'Record payment'} onClose={() => setModal(null)}><PaymentForm entry={selected} save={payment => {
         setEntries(prev => prev.map(e => e.id === selected.id ? { ...e, payments: [...e.payments, payment] } : e))
         setModal(null)
         setNotice(isSale(selected) ? 'Collection recorded.' : 'Payment recorded.')
       }} /></Modal>}
-      {selected && modal?.type === 'delete' && <Modal title="Delete entry?" onClose={() => setModal(null)}><p className="text-sm text-muted">The {isSale(selected) ? 'sale' : 'purchase'} for <strong>{selected.name}</strong> and its payment history will be deleted from this browser.</p><div className="mt-4 flex justify-end gap-2"><button className={secondary} type="button" onClick={() => setModal(null)}>Cancel</button><button className={`${primary} bg-danger hover:bg-[#812624]`} type="button" onClick={() => { setEntries(prev => prev.filter(e => e.id !== selected.id)); setModal(null); setNotice('Entry deleted.') }}>Delete Entry</button></div></Modal>}
+      {selected && modal?.type === 'delete' && <Modal title="Delete entry?" onClose={() => setModal(null)}><p className="text-sm text-muted">The {isSale(selected) ? 'sale' : 'purchase'} for <strong>{selected.name}</strong> and its payment history will be deleted from this browser.</p><div className="mt-4 flex justify-end gap-2"><button className={secondary} type="button" onClick={() => setModal(null)}>Cancel</button><button className="inline-flex min-h-11 items-center justify-center rounded-xl bg-danger-action px-4 py-2 font-bold text-white hover:bg-[#812624]" type="button" onClick={() => { setEntries(prev => prev.filter(e => e.id !== selected.id)); setModal(null); setNotice('Entry deleted.') }}>Delete Entry</button></div></Modal>}
     </div>
   </div>{doc && <div className="hidden print:block"><DocumentView doc={doc} /></div>}</>
 }
