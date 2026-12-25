@@ -1,1 +1,10 @@
-{}
+{
+  "description": "Track mandi purchases, party balances, payments, and summaries in one mobile-friendly ledger, helping farmers and traders manage khata and share payment reminders.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
