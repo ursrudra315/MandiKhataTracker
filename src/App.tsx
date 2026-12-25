@@ -4,15 +4,19 @@ import type { FormEvent, ReactNode } from 'react'
 type Party = 'Kissan' | 'Vyapari'
 type Status = 'Pending' | 'Partial' | 'Paid'
 type Mode = 'Cash' | 'UPI' | 'Bank'
-type Tab = 'Ledger' | 'New Entry' | 'Khata' | 'Summary'
+type Tab = 'Ledger' | 'Sales' | 'Debit / Credit' | 'New Entry' | 'Khata' | 'Summary'
+type Direction = 'purchase' | 'sale'
 type WeightUnit = 'quintal' | 'kg'
 type Payment = { id: string; date: string; amount: number; mode: Mode; initial?: boolean }
 type Entry = {
   id: string; party: Party; date: string; name: string; village: string
+  direction?: Direction; goods?: string
   quantity: string; gross: string; net: string; rate: string; labor: string; bardana: string
   commission: string; unit: '%' | '₹'; chargesPerKatta?: boolean; payments: Payment[]
 }
 type Draft = Omit<Entry, 'id' | 'payments'> & { status: Status; paid: string; mode: Mode }
+type DocumentRow = [label: string, value: string]
+type KhataDocument = { title: string; subtitle: string; sections: { title: string; rows: DocumentRow[] }[] }
 
 const paths = {
   wheat: 'M5 20 19 6M8 17C3 17 3 13 3 11c4 0 6 2 5 6ZM11 14c-5 0-5-4-5-6 4 0 6 2 5 6ZM14 11c-5 0-5-4-5-6 4 0 6 2 5 6ZM17 8c-2-4 0-6 4-7 1 4-1 7-4 7ZM8 17c0 5 4 5 6 5 0-4-2-6-6-5ZM11 14c0 5 4 5 6 5 0-4-2-6-6-5ZM14 11c0 5 4 5 6 5 0-4-2-6-6-5Z',
@@ -28,6 +32,7 @@ const paths = {
   briefcase: 'M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12a20 20 0 0 0 18 0M5 7h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z',
   download: 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
   chat: 'M21 11a9 9 0 0 1-9 9 9 9 0 0 1-4-.9L3 21l1.9-5A9 9 0 1 1 21 11Zm-13-1h8m-8 4h5',
+  print: 'M6 8V3h12v5M6 17H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6zm12-3h1',
   close: 'm6 6 12 12M18 6 6 18',
 } as const
 
@@ -63,12 +68,15 @@ const weight = (kg: number, unit: WeightUnit = 'quintal') =>
 const bothWeights = (kg: number) => `${weight(kg)} (${weight(kg, 'kg')})`
 const n = (value: string) => Number(value) || 0
 const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100
+const isSale = (entry: { direction?: Direction }) => entry.direction === 'sale'
+const chargeSign = (entry: { direction?: Direction; party: Party }) => !isSale(entry) && entry.party === 'Kissan' ? -1 : 1
+const settlementLabel = (entry: { direction?: Direction }) => isSale(entry) ? 'Amount received' : 'Amount paid'
 const prices = (entry: Omit<Entry, 'payments' | 'id'>) => {
   const base = round(n(entry.net) * n(entry.rate))
   const commission = round(entry.unit === '%' ? base * n(entry.commission) / 100 : n(entry.commission))
   const labor = entry.chargesPerKatta ? round(n(entry.labor) * n(entry.quantity)) : n(entry.labor)
   const bardana = entry.chargesPerKatta ? round(n(entry.bardana) * n(entry.quantity)) : n(entry.bardana)
-  const total = round(base + (entry.party === 'Kissan' ? -1 : 1) * (commission + labor) + bardana)
+  const total = round(base + chargeSign(entry) * (commission + labor) + bardana)
   return { base, commission, labor, bardana, total }
 }
 const amounts = (entry: Entry) => {
@@ -85,7 +93,7 @@ const totals = (entries: Entry[]) => entries.reduce((sum, entry) => {
 const modes: Mode[] = ['Cash', 'UPI', 'Bank']
 const statuses: Status[] = ['Pending', 'Partial', 'Paid']
 const parties: Party[] = ['Kissan', 'Vyapari']
-const blank = (): Draft => ({ party: 'Kissan', date: dateKey(), name: '', village: '', quantity: '', gross: '', net: '', rate: '', labor: '', bardana: '', chargesPerKatta: true, commission: '', unit: '%', mode: 'Cash', status: 'Pending', paid: '' })
+const blank = (direction: Direction = 'purchase'): Draft => ({ direction, party: direction === 'sale' ? 'Vyapari' : 'Kissan', date: dateKey(), name: '', village: '', goods: '', quantity: '', gross: '', net: '', rate: '', labor: '', bardana: '', chargesPerKatta: true, commission: '', unit: '%', mode: 'Cash', status: 'Pending', paid: '' })
 const initialEntries = (): Entry[] => {
   const sample = (id: string, party: Party, name: string, village: string, offset: number, net: string, rate: string, partial: number | 'full', mode: Mode): Entry => {
     const quantity = Math.ceil(n(net) / 50)
@@ -118,11 +126,57 @@ const field = 'min-h-11 w-full min-w-0 rounded-xl border border-line bg-paper px
 const primary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-forest px-4 py-2 font-bold text-white hover:bg-[#24543c]'
 const secondary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line bg-white px-3 py-2 text-sm font-bold text-forest hover:bg-mist'
 const whatsapp = (text: string) => `https://wa.me/?text=${encodeURIComponent(text)}`
-const parchi = (entry: Entry) => {
+const receipt = (entry: Entry): KhataDocument => {
   const a = amounts(entry)
-  const sign = entry.party === 'Kissan' ? '−' : '+'
+  const sign = chargeSign(entry) < 0 ? '−' : '+'
   const chargeRate = (value: string) => entry.chargesPerKatta ? ` (${money(n(value))}/katta)` : ''
-  return whatsapp(`*Mandi Khata · Purchase Parchi*\n${entry.name} (${entry.party}) · ${entry.village}\nDate: ${displayDate(entry.date)}\nQuantity: ${entry.quantity || 0} katta\nGross weight: ${bothWeights(n(entry.gross))}\nNet weight: ${bothWeights(n(entry.net))}\nRate: ${money(n(entry.rate))}/kg\nBase: ${money(a.base)}\nCommission: ${sign}${money(a.commission)}\nLabor: ${sign}${money(a.labor)}${chargeRate(entry.labor)}\nBardana: +${money(a.bardana)}${chargeRate(entry.bardana)}\n*Final Total: ${money(a.total)}*\nPaid: ${money(a.paid)} (${a.status})\n*Balance Due: ${money(a.due)}*`)
+  const sale = isSale(entry)
+  return {
+    title: sale ? 'Sale receipt' : 'Purchase receipt',
+    subtitle: `${sale ? 'S' : 'P'}-${entry.id.slice(0, 8).toUpperCase()} · ${displayDate(entry.date)}`,
+    sections: [
+      { title: sale ? 'Buyer details' : 'Supplier details', rows: [[sale ? 'Sold to' : 'Purchased from', entry.name], ['Village', entry.village], ['Calculation', sale ? 'Vyapari' : entry.party], ['Goods', entry.goods || 'Not specified']] },
+      { title: 'Weight and charges', rows: [
+        ['Quantity', `${entry.quantity || 0} katta`], ['Gross weight', bothWeights(n(entry.gross))], ['Net weight', bothWeights(n(entry.net))], ['Rate', `${money(n(entry.rate))}/kg`],
+        ['Base amount', money(a.base)], [entry.unit === '%' ? `Commission (${n(entry.commission)}%)` : 'Commission', `${sign}${money(a.commission)}`],
+        ['Labor', `${sign}${money(a.labor)}${chargeRate(entry.labor)}`], ['Bardana', `+${money(a.bardana)}${chargeRate(entry.bardana)}`],
+      ] },
+      { title: 'Settlement', rows: [['Final total', money(a.total)], [settlementLabel(entry), money(a.paid)], [sale ? 'Due from buyer' : 'Due to supplier', money(a.due)], ['Status', a.status]] },
+      { title: 'Payment history', rows: entry.payments.length ? entry.payments.map(p => [`${displayDate(p.date)} · ${p.mode}`, money(p.amount)]) : [['Payments', 'None recorded']] },
+    ],
+  }
+}
+const documentText = (doc: KhataDocument) => [
+  `Mandi Khata · ${doc.title}`, doc.subtitle,
+  ...doc.sections.map(section => `${section.title}\n${section.rows.map(([label, value]) => `${label}: ${value}`).join('\n')}`),
+].join('\n\n')
+
+function DocumentView({ doc }: { doc: KhataDocument }) {
+  return <article className="space-y-4 rounded-2xl border border-line bg-white p-4 text-ink print:rounded-none print:border-0 print:p-0">
+    <header className="border-b border-line pb-3"><p className="text-sm font-extrabold text-forest">Mandi Khata</p><h2 className="font-display text-2xl font-extrabold tracking-tight">{doc.title}</h2><p className="mt-1 text-sm text-muted">{doc.subtitle}</p></header>
+    {doc.sections.map(({ title, rows }, i) => <section key={i} className="print:break-inside-avoid">
+      <h3 className="border-b border-line pb-1.5 text-sm font-extrabold text-forest">{title}</h3>
+      <dl className="divide-y divide-line">{rows.map(([label, value], j) => <div key={j} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] gap-2 py-1.5 text-sm"><dt className="wrap-break-word text-muted">{label}</dt><dd className="text-right font-semibold wrap-break-word tabular-nums">{value}</dd></div>)}</dl>
+    </section>)}
+  </article>
+}
+
+function DocumentActions({ doc }: { doc: KhataDocument }) {
+  const [message, setMessage] = useState('')
+  const text = documentText(doc)
+  async function share() {
+    try {
+      if (navigator.share) await navigator.share({ title: `Mandi Khata · ${doc.title}`, text })
+      else { await navigator.clipboard.writeText(text); setMessage('Document copied.') }
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) setMessage('Device sharing is unavailable. Use WhatsApp or the print option.')
+    }
+  }
+  return <div className="space-y-2"><div className="flex flex-wrap gap-2">
+    <button type="button" className={primary} onClick={() => window.print()}><Icon name="print" size={17} /> Print / Save PDF</button>
+    <a className={secondary} href={whatsapp(text)} target="_blank" rel="noreferrer"><Icon name="chat" size={17} /> WhatsApp</a>
+    <button type="button" className={secondary} onClick={share}>{typeof navigator.share === 'function' ? 'Share' : 'Copy'}</button>
+  </div>{message && <p role="status" className="text-sm text-muted">{message}</p>}</div>
 }
 
 function Badge({ value }: { value: Party | Status }) {
@@ -142,22 +196,24 @@ function Stat({ label, value, detail, className = '' }: { label: string; value: 
   return <div className="min-w-0"><dt className="text-sm leading-tight text-muted">{label}</dt><dd className={`mt-1 font-extrabold tracking-tight break-words tabular-nums ${className}`}>{value}{detail && <span className="block text-sm font-semibold text-muted">{detail}</span>}</dd></div>
 }
 
-function LedgerCard({ entry, expanded, toggle, edit, remove, payment }: { entry: Entry; expanded: boolean; toggle: () => void; edit: () => void; remove: () => void; payment: () => void }) {
+function LedgerCard({ entry, expanded, toggle, edit, remove, payment, openReceipt }: { entry: Entry; expanded: boolean; toggle: () => void; edit: () => void; remove: () => void; payment: () => void; openReceipt: () => void }) {
   const a = amounts(entry)
-  const sign = entry.party === 'Kissan' ? '−' : '+'
+  const sign = chargeSign(entry) < 0 ? '−' : '+'
+  const sale = isSale(entry)
   return <article className={card}>
     <button type="button" onClick={toggle} aria-expanded={expanded} aria-controls={`details-${entry.id}`} className="block w-full rounded-[18px] p-3.5 text-left sm:p-4">
       <div className="flex items-start gap-2.5 sm:gap-3">
         <div className={`grid size-10 shrink-0 place-items-center rounded-xl ${entry.party === 'Kissan' ? 'bg-[#edf3e8] text-[#3d6143]' : 'bg-[#edf2fb] text-[#315786]'}`}><Icon name={entry.party === 'Kissan' ? 'wheat' : 'briefcase'} size={19} /></div>
         <div className="min-w-0 flex-1"><h3 className="font-display text-lg leading-tight font-bold tracking-tight break-words">{entry.name}</h3>
           <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-muted"><Icon name="pin" size={13} /> {entry.village} <span aria-hidden="true">·</span> <time dateTime={entry.date}>{displayDate(entry.date)}</time></p>
+          {entry.goods && <p className="mt-0.5 text-sm wrap-break-word text-muted">{entry.goods}</p>}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1 min-[410px]:flex-row"><Badge value={entry.party} /><Badge value={a.status} /></div>
       </div>
       <dl className="mt-3.5 grid grid-cols-[1fr_1fr_1fr_auto] items-start gap-2 border-t border-[#e9ebe4] pt-3 sm:gap-3">
         <Stat label="Net weight" value={weight(n(entry.net))} detail={weight(n(entry.net), 'kg')} />
         <Stat label="Final total" value={money(a.total)} />
-        <Stat label="Balance due" value={money(a.due)} className={a.due > 0 ? 'text-danger' : 'text-forest'} />
+        <Stat label={sale ? 'Due from buyer' : 'Balance due'} value={money(a.due)} className={a.due > 0 ? 'text-danger' : 'text-forest'} />
         <span className="grid size-7 place-items-center self-center rounded-full bg-paper text-muted"><Icon name="down" size={16} className={expanded ? 'rotate-180' : ''} /></span>
       </dl>
     </button>
@@ -167,14 +223,15 @@ function LedgerCard({ entry, expanded, toggle, edit, remove, payment }: { entry:
         <Stat label="Base amount" value={money(a.base)} /><Stat label={`Commission${entry.unit === '%' ? ` (${n(entry.commission)}%)` : ''}`} value={`${sign}${money(a.commission)}`} />
         <Stat label="Labor" value={`${sign}${money(a.labor)}`} detail={entry.chargesPerKatta ? `${money(n(entry.labor))}/katta` : undefined} />
         <Stat label="Bardana" value={`+${money(a.bardana)}`} detail={entry.chargesPerKatta ? `${money(n(entry.bardana))}/katta` : undefined} />
-        <Stat label="Amount paid" value={money(a.paid)} />
+        <Stat label={settlementLabel(entry)} value={money(a.paid)} />
       </dl>
       <div className="rounded-xl bg-paper p-3"><h4 className="text-sm font-bold">Payment history</h4>
         {entry.payments.length ? <ul className="mt-2 space-y-2">{entry.payments.map(p => <li key={p.id} className="flex flex-wrap justify-between gap-x-3 text-sm"><span className="text-muted">{displayDate(p.date)} · {p.mode}</span><strong>{money(p.amount)}</strong></li>)}</ul> : <p className="mt-1 text-sm text-muted">No payments recorded yet.</p>}
       </div>
       <div className="flex flex-wrap gap-2">
-        {a.due > 0 && <button type="button" className={`${primary} text-sm`} onClick={payment}><Icon name="plus" size={16} /> Record Payment</button>}
-        <a className={secondary} href={parchi(entry)} target="_blank" rel="noreferrer"><Icon name="chat" size={16} /> Share on WhatsApp</a>
+        {a.due > 0 && <button type="button" className={`${primary} text-sm`} onClick={payment}><Icon name="plus" size={16} /> {sale ? 'Record Collection' : 'Record Payment'}</button>}
+        <button type="button" className={secondary} onClick={openReceipt}><Icon name="ledger" size={16} /> View / Print Receipt</button>
+        <a className={secondary} href={whatsapp(documentText(receipt(entry)))} target="_blank" rel="noreferrer"><Icon name="chat" size={16} /> Share on WhatsApp</a>
         <button type="button" className={secondary} onClick={edit}>Edit</button><button type="button" className={`${secondary} text-danger`} onClick={remove}>Delete</button>
       </div>
     </div>
@@ -198,19 +255,21 @@ function EntryForm({ draft, update, entries, editing, onSave, cancel }: { draft:
   const netKg = keepRecordedNet ? n(draft.net) : calculatedNetKg
   const weights = { gross: grossInput ? String(grossKg) : '', net: grossInput || keepRecordedNet ? String(netKg) : '' }
   const a = prices({ ...draft, ...weights })
+  const sale = isSale(draft)
   const laterPaid = round(editing?.payments.filter(p => !p.initial).reduce((sum, p) => sum + p.amount, 0) ?? 0)
   const first = draft.status === 'Paid' ? Math.max(0, round(a.total - laterPaid)) : draft.status === 'Pending' ? 0 : round(n(draft.paid))
   const paid = round(first + laterPaid)
   const due = round(a.total - paid)
-  const sign = draft.party === 'Kissan' ? '−' : '+'
-  const suggestions = [...new Map(entries.filter(e => e.name.toLowerCase().includes(draft.name.trim().toLowerCase())).map(e => [`${e.name.toLowerCase()}|${e.village.toLowerCase()}`, e])).values()].slice(0, 5)
+  const sign = chargeSign(draft) < 0 ? '−' : '+'
+  const suggestions = [...new Map(entries.filter(e => isSale(e) === sale && e.name.toLowerCase().includes(draft.name.trim().toLowerCase())).map(e => [`${e.name.toLowerCase()}|${e.village.toLowerCase()}`, e])).values()].slice(0, 5)
   function submit(e: FormEvent) {
     e.preventDefault()
     if (!draft.name.trim() || !draft.village.trim()) return setError('Enter a name and village.')
+    if (sale && !draft.goods?.trim()) return setError('Enter the goods sold.')
     if (!keepRecordedNet && netKg <= 0) return setError('Gross weight must be greater than the katta deduction.')
     if (n(draft.rate) <= 0) return setError('Rate must be greater than zero.')
     if (a.total < 0) return setError('Charges cannot make the final total negative.')
-    if (due < 0) return setError('Amount paid cannot exceed the final total.')
+    if (due < 0) return setError(`${settlementLabel(draft)} cannot exceed the final total.`)
     if (draft.status === 'Pending' && paid > 0) return setError('This entry already has recorded payments. Select Partial or Paid.')
     if (draft.status === 'Partial' && (paid <= 0 || due <= 0)) return setError('Enter a partial payment greater than zero and less than the final total.')
     setError('')
@@ -218,23 +277,25 @@ function EntryForm({ draft, update, entries, editing, onSave, cancel }: { draft:
   }
   const numeric = (label: string, k: 'quantity' | 'rate' | 'labor' | 'bardana' | 'commission', required = false) => <Input key={k} label={label} value={draft[k]} onChange={value => update({ [k]: value })} numeric required={required} />
   return <>
-    <SectionTitle eyebrow="Purchase register" title={editing ? 'Edit entry' : 'New entry'} description="Record a mandi purchase and its payment in one place." />
+    <SectionTitle eyebrow={sale ? 'Sales register' : 'Purchase register'} title={editing ? (sale ? 'Edit sale' : 'Edit purchase') : (sale ? 'New sale' : 'New purchase')} description={sale ? 'Record goods sold, the buyer, and payment received.' : 'Record a mandi purchase and its payment in one place.'} />
     <form onSubmit={submit} className="space-y-3">
       <section className={`${card} space-y-4 p-4`}>
-        <div className="grid grid-cols-2 gap-2 rounded-2xl bg-paper p-1" aria-label="Party type" role="group">
+        {!editing && <div className="grid grid-cols-2 gap-2" role="group" aria-label="Transaction type">{(['purchase', 'sale'] as const).map(direction => <button type="button" key={direction} aria-pressed={isSale(draft) === (direction === 'sale')} onClick={() => { if ((direction === 'sale') !== sale) update({ direction, party: direction === 'sale' ? 'Vyapari' : 'Kissan' }) }} className={`min-h-11 rounded-xl border text-sm font-bold capitalize ${isSale(draft) === (direction === 'sale') ? 'border-forest bg-mist text-forest' : 'border-line text-muted'}`}>{direction}</button>)}</div>}
+        {sale ? <p className="rounded-xl bg-[#edf2fb] px-3 py-2.5 text-sm text-[#285082]"><strong>Vyapari calculation:</strong> commission, labor, and bardana are added to the base.</p> : <div className="grid grid-cols-2 gap-2 rounded-2xl bg-paper p-1" aria-label="Party type" role="group">
           {parties.map(p => <button key={p} type="button" aria-pressed={draft.party === p} onClick={() => update({ party: p })} className={`flex min-h-12 items-center justify-center gap-2 rounded-xl font-bold ${draft.party === p ? p === 'Kissan' ? 'bg-forest text-white' : 'bg-[#285082] text-white' : p === 'Kissan' ? 'text-forest' : 'text-[#285082]'}`}><Icon name={p === 'Kissan' ? 'wheat' : 'briefcase'} size={18} />{p}</button>)}
-        </div>
+        </div>}
         <Input label="Date" type="date" value={draft.date} onChange={date => update({ date })} required />
         <div className="grid grid-cols-2 gap-3">
           <div className="relative min-w-0" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setSuggest(false) }}>
-            <label className="block text-sm font-bold">Name<input className={`${field} mt-1.5 font-medium`} value={draft.name} required autoComplete="off" placeholder="Party name" onFocus={() => setSuggest(true)} onKeyDown={e => { if (e.key === 'Escape') setSuggest(false) }} onChange={e => { update({ name: e.target.value }); setSuggest(true) }} /></label>
+            <label className="block text-sm font-bold">{sale ? 'Buyer name' : 'Supplier name'}<input className={`${field} mt-1.5 font-medium`} value={draft.name} required autoComplete="off" placeholder={sale ? 'Sold to' : 'Purchased from'} onFocus={() => setSuggest(true)} onKeyDown={e => { if (e.key === 'Escape') setSuggest(false) }} onChange={e => { update({ name: e.target.value }); setSuggest(true) }} /></label>
             {suggest && draft.name.trim() && suggestions.length > 0 && <ul aria-label="Matching parties" className="absolute inset-x-0 top-full z-10 mt-1 rounded-xl border border-line bg-white shadow-lg">{suggestions.map(e => <li key={e.id}><button type="button" className="min-h-11 w-full rounded-xl px-3 py-2 text-left text-sm hover:bg-mist" onClick={() => { update({ name: e.name, village: e.village }); setSuggest(false) }}><strong>{e.name}</strong><span className="block text-muted">{e.village}</span></button></li>)}</ul>}
           </div>
           <Input label="Village" value={draft.village} onChange={village => update({ village })} required placeholder="Village name" />
         </div>
+        <Input label={sale ? 'Goods sold' : 'Goods purchased (optional)'} value={draft.goods ?? ''} onChange={goods => update({ goods })} placeholder="e.g. Wheat" required={sale} />
       </section>
       <section className={`${card} p-4`}>
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 className="font-display text-lg font-bold">Purchase details</h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 className="font-display text-lg font-bold">{sale ? 'Sale details' : 'Purchase details'}</h2>
           <div className="flex gap-1 rounded-xl bg-paper p-1" role="group" aria-label="Weight unit">
             {(['quintal', 'kg'] as const).map(unit => <button type="button" key={unit} aria-pressed={weightUnit === unit} onClick={() => {
               if (unit === weightUnit) return
@@ -267,15 +328,15 @@ function EntryForm({ draft, update, entries, editing, onSave, cancel }: { draft:
       </section>
       <section className={`${card} space-y-3 p-4`}><h2 className="font-display text-lg font-bold">Payment</h2>
         <div className="grid grid-cols-3 gap-2" role="group" aria-label="Payment status">{statuses.map(status => <button type="button" key={status} aria-pressed={draft.status === status} onClick={() => update({ status })} className={`min-h-11 rounded-xl border text-sm font-bold ${draft.status === status ? 'border-forest bg-mist text-forest' : 'border-line text-muted'}`}>{status}</button>)}</div>
-        <label className="block text-sm font-bold">{laterPaid ? 'Initial amount paid (₹)' : 'Amount paid (₹)'}<input className={`${field} mt-1.5 font-medium`} type="number" inputMode="decimal" step="any" min="0" required={draft.status === 'Partial' && !laterPaid} placeholder="0" readOnly={draft.status !== 'Partial'} value={draft.status === 'Partial' ? draft.paid : first} onChange={e => update({ paid: e.target.value })} /></label>
+        <label className="block text-sm font-bold">{laterPaid ? `Initial ${settlementLabel(draft).toLowerCase()}` : settlementLabel(draft)} (₹)<input className={`${field} mt-1.5 font-medium`} type="number" inputMode="decimal" step="any" min="0" required={draft.status === 'Partial' && !laterPaid} placeholder="0" readOnly={draft.status !== 'Partial'} value={draft.status === 'Partial' ? draft.paid : first} onChange={e => update({ paid: e.target.value })} /></label>
         {laterPaid > 0 && <p className="text-sm text-muted">Later payments of {money(laterPaid)} are included in the balance calculation below.</p>}
         <fieldset><legend className="mb-2 text-sm font-bold">Payment mode</legend><div className="grid grid-cols-3 gap-2">{modes.map(mode => <button type="button" key={mode} aria-pressed={draft.mode === mode} onClick={() => update({ mode })} className={`min-h-11 rounded-xl border text-sm font-bold ${draft.mode === mode ? 'border-forest bg-mist text-forest' : 'border-line text-muted'}`}>{mode}</button>)}</div></fieldset>
       </section>
       <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-10 rounded-t-2xl border border-line bg-white p-3 shadow-[0_-4px_22px_#213b2414]">
         <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm sm:grid-cols-4">{[['Base', money(a.base)], ['Commission', `${sign}${money(a.commission)}`], ['Labor', `${sign}${money(a.labor)}`], ['Bardana', `+${money(a.bardana)}`]].map(([label, value]) => <div key={label} className="flex flex-wrap justify-between gap-x-1 sm:block"><dt className="text-muted">{label}</dt><dd className="font-bold">{value}</dd></div>)}</dl>
-        <dl className="mt-2 grid grid-cols-2 gap-3 border-t border-line pt-2"><Stat label="Final total" value={money(a.total)} className="text-xl text-forest" /><Stat label="Balance due" value={money(due)} className={`text-xl ${due > 0 ? 'text-danger' : ''}`} /></dl>
+        <dl className="mt-2 grid grid-cols-2 gap-3 border-t border-line pt-2"><Stat label="Final total" value={money(a.total)} className="text-xl text-forest" /><Stat label={sale ? 'Due from buyer' : 'Balance due'} value={money(due)} className={`text-xl ${due > 0 ? 'text-danger' : ''}`} /></dl>
         {error && <p role="alert" className="mt-2 text-sm font-bold text-danger">{error}</p>}
-        <button className={`${primary} mt-2 w-full`} type="submit">Save Entry <Icon name="arrow" size={17} /></button>
+        <button className={`${primary} mt-2 w-full`} type="submit">{sale ? 'Save Sale' : 'Save Purchase'} <Icon name="arrow" size={17} /></button>
         {editing && <button type="button" onClick={cancel} className="min-h-11 w-full text-sm font-bold text-muted">Cancel edit</button>}
       </div>
     </form>
@@ -289,7 +350,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
     dialog?.showModal()
     return () => dialog?.close()
   }, [])
-  return <dialog ref={ref} aria-labelledby="modal-title" onCancel={e => { e.preventDefault(); onClose() }} onClick={e => { if (e.target === e.currentTarget) onClose() }} className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md rounded-[22px] border border-line bg-white p-0 text-ink shadow-2xl backdrop:bg-[#13271bbb]">
+  return <dialog ref={ref} aria-labelledby="modal-title" onCancel={e => { e.preventDefault(); onClose() }} onClick={e => { if (e.target === e.currentTarget) onClose() }} className="fixed inset-0 m-auto max-h-[88dvh] w-[calc(100%-2rem)] max-w-md rounded-[22px] border border-line bg-white p-0 text-ink shadow-2xl backdrop:bg-[#13271bbb] print:hidden">
     <div className="p-5"><div className="mb-3 flex items-center justify-between gap-2"><h2 id="modal-title" className="font-display text-2xl font-bold">{title}</h2><button type="button" aria-label="Close dialog" className="grid size-11 place-items-center rounded-full bg-paper" onClick={onClose}><Icon name="close" /></button></div>{children}</div>
   </dialog>
 }
@@ -306,13 +367,13 @@ function PaymentForm({ entry, save }: { entry: Entry; save: (payment: Payment) =
     if (value <= 0 || value > due) return setError(`Enter a payment greater than ₹0 and no more than ${money(due)}.`)
     save({ id: crypto.randomUUID(), date, amount: value, mode })
   }}>
-    <p className="text-sm text-muted">{entry.name} · Balance due <strong className="text-danger">{money(due)}</strong></p>
+    <p className="text-sm text-muted">{entry.name} · {isSale(entry) ? 'Due from buyer' : 'Due to supplier'} <strong className="text-danger">{money(due)}</strong></p>
     <Input label="Payment date" value={date} onChange={setDate} type="date" required />
     <Input label="Amount (₹)" value={amount} onChange={setAmount} numeric required />
     <button type="button" className={secondary} onClick={() => { setAmount(String(due)); setError('') }}>Use full balance</button>
     <label className="block text-sm font-bold">Payment mode<select className={`${field} mt-1.5`} value={mode} onChange={e => setMode(e.target.value as Mode)}>{modes.map(m => <option key={m}>{m}</option>)}</select></label>
     {error && <p role="alert" className="text-sm font-bold text-danger">{error}</p>}
-    <button type="submit" className={`${primary} w-full`}>Save Payment</button>
+    <button type="submit" className={`${primary} w-full`}>{isSale(entry) ? 'Save Payment Received' : 'Save Payment'}</button>
   </form>
 }
 
@@ -320,32 +381,86 @@ function Empty({ text }: { text: string }) {
   return <div className={`${card} py-9 text-center text-sm text-muted`}><Icon name="ledger" className="mx-auto mb-2 text-forest" />{text}</div>
 }
 
-function Khata({ entries }: { entries: Entry[] }) {
+function groupedAccounts(entries: Entry[]) {
   const groups = new Map<string, Entry[]>()
   entries.forEach(e => {
     const id = JSON.stringify([e.name.trim().toLowerCase(), e.village.trim().toLowerCase()])
     groups.set(id, [...(groups.get(id) ?? []), e])
   })
-  const accounts = [...groups.entries()].map(([id, group]) => ({ id, group, ...totals(group) })).sort((a, b) => b.pending - a.pending)
+  return [...groups.entries()].map(([id, group]) => ({ id, group, ...totals(group) })).sort((a, b) => b.pending - a.pending)
+}
+
+function registerDocument(entries: Entry[], sale: boolean): KhataDocument {
+  const sum = totals(entries)
+  return {
+    title: sale ? 'Sales register' : 'Purchase register',
+    subtitle: `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} · ${displayDate(dateKey())}`,
+    sections: [{ title: 'Totals for this list', rows: [
+      [sale ? 'Total sales' : 'Total purchases', money(sum.purchases)],
+      [sale ? 'Amount received' : 'Amount paid', money(sum.paid)],
+      [sale ? 'Due from buyers' : 'Due to suppliers', money(sum.pending)],
+      ['Total net weight', bothWeights(sum.net)],
+    ] }, ...entries.map(e => {
+      const a = amounts(e)
+      return { title: `${e.name} · ${displayDate(e.date)}`, rows: [
+        ['Village', e.village], ['Goods', e.goods || 'Not specified'], ['Net weight', bothWeights(n(e.net))], ['Final total', money(a.total)], [settlementLabel(e), money(a.paid)], ['Balance due', money(a.due)],
+      ] } satisfies KhataDocument['sections'][number]
+    })],
+  }
+}
+
+function DebitCredit({ entries, openDocument }: { entries: Entry[]; openDocument: (doc: KhataDocument) => void }) {
+  const sides = ([
+    { title: 'Debit · Due from buyers', explanation: 'Buyers who still owe you for sales.', sale: true },
+    { title: 'Credit · Due to suppliers', explanation: 'Suppliers you still owe for purchases.', sale: false },
+  ] as const).map(side => ({ ...side, accounts: groupedAccounts(entries.filter(e => isSale(e) === side.sale)).filter(a => a.pending > 0) }))
+  const sideTotal = (accounts: ReturnType<typeof groupedAccounts>) => round(accounts.reduce((sum, item) => sum + item.pending, 0))
+  const statement: KhataDocument = {
+    title: 'Debit / Credit statement', subtitle: `Outstanding balances as of ${displayDate(dateKey())}`,
+    sections: sides.map(({ title, accounts }) => ({
+      title, rows: [['Total outstanding', money(sideTotal(accounts))], ...accounts.map(({ group: [party], pending }): DocumentRow => [`${party.name} · ${party.village}`, money(pending)])],
+    })),
+  }
+  return <>
+    <SectionTitle eyebrow="Outstanding accounts" title="Debit / Credit" description="See who owes you for sales and whom you owe for purchases." />
+    <button className={`${secondary} mb-4`} type="button" onClick={() => openDocument(statement)}><Icon name="print" size={17} /> Print / Share Statement</button>
+    <div className="space-y-4">{sides.map(({ title, explanation, accounts, sale }) => <section key={title} className={`${card} p-4`}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1"><h2 className="font-display text-lg font-extrabold">{title}</h2><strong className={sale ? 'text-forest' : 'text-danger'}>{money(sideTotal(accounts))}</strong></div>
+      <p className="mt-1 text-sm text-muted">{explanation}</p>
+      {accounts.length ? <ul className="mt-3 divide-y divide-line border-t border-line">{accounts.map(({ id, group, pending }) => {
+        const [party] = group
+        return <li className="flex flex-wrap items-center justify-between gap-2 py-2.5" key={id}>
+          <div className="min-w-0"><p className="font-bold wrap-break-word">{party.name}</p><p className="text-sm text-muted">{party.village} · {money(pending)} {sale ? 'to receive' : 'to pay'}</p></div>
+          <button className={secondary} type="button" onClick={() => openDocument({ ...registerDocument(group, sale), title: sale ? 'Buyer statement' : 'Supplier statement', subtitle: `${party.name} · ${party.village}` })}>View Statement</button>
+        </li>
+      })}</ul> : <p className="mt-3 rounded-xl bg-paper px-3 py-2.5 text-sm text-muted">No outstanding {sale ? 'buyer' : 'supplier'} balances.</p>}
+    </section>)}</div>
+  </>
+}
+
+function Khata({ entries, openDocument }: { entries: Entry[]; openDocument: (doc: KhataDocument) => void }) {
+  const accounts = groupedAccounts(entries)
   return <>
     <SectionTitle eyebrow="Party accounts" title="Khata balances" description="Track what’s been paid and what’s still due, party by party." />
+    <button type="button" className={`${secondary} mb-4`} onClick={() => openDocument(registerDocument(entries, false))}><Icon name="print" size={17} /> Print / Share Purchases</button>
     <div className="space-y-3">{accounts.length === 0 && <Empty text="Party balances will appear after your first entry." />}{accounts.map(({ id, group, purchases, paid, pending }) => {
       const [{ name, village }] = group
       return <article className={`${card} p-4`} key={id}>
         <div className="flex items-center gap-3"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-mist text-forest"><Icon name="wallet" size={18} /></div><div className="min-w-0"><h2 className="font-display text-lg font-bold break-words">{name}</h2><p className="text-sm text-muted">{village} · {group.length} {group.length === 1 ? 'entry' : 'entries'}</p></div></div>
         <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-line pt-3"><Stat label="Total purchases" value={money(purchases)} /><Stat label="Total paid" value={money(paid)} /><Stat label="Net pending" value={money(pending)} className={pending > 0 ? 'text-danger' : 'text-forest'} /></dl>
-        {pending > 0 && <a href={whatsapp(`*Mandi Khata · Payment Reminder*\nHello ${name}, your outstanding balance for ${village} is *${money(pending)}*.\nTotal purchases: ${money(purchases)}\nTotal paid: ${money(paid)}\nThank you.`)} target="_blank" rel="noreferrer" className={`${secondary} mt-3`}><Icon name="chat" size={17} /> WhatsApp Reminder</a>}
+        {pending > 0 && <a href={whatsapp(`*Mandi Khata · Supplier Balance*\nHello ${name}, the balance we owe you for purchases in ${village} is *${money(pending)}*.\nTotal purchases: ${money(purchases)}\nTotal paid: ${money(paid)}\nThank you.`)} target="_blank" rel="noreferrer" className={`${secondary} mt-3`}><Icon name="chat" size={17} /> WhatsApp Reminder</a>}
       </article>
     })}</div>
   </>
 }
 
 function exportCsv(entries: Entry[]) {
-  const headers = ['Date', 'Name', 'Village', 'Party Type', 'Quantity (katta)', 'Gross Weight (kg)', 'Net Weight (kg)', 'Rate (INR/kg)', 'Base Amount (INR)', 'Commission (INR)', 'Labor (INR)', 'Bardana (INR)', 'Final Total (INR)', 'Amount Paid (INR)', 'Balance Due (INR)', 'Payment Status', 'Payment Modes', 'Gross Weight (quintal)', 'Net Weight (quintal)', 'Labor Rate (INR/katta)', 'Bardana Rate (INR/katta)']
+  const headers = ['Date', 'Name', 'Village', 'Party Type', 'Quantity (katta)', 'Gross Weight (kg)', 'Net Weight (kg)', 'Rate (INR/kg)', 'Base Amount (INR)', 'Commission (INR)', 'Labor (INR)', 'Bardana (INR)', 'Final Total (INR)', 'Amount Paid (INR)', 'Balance Due (INR)', 'Payment Status', 'Payment Modes', 'Gross Weight (quintal)', 'Net Weight (quintal)', 'Labor Rate (INR/katta)', 'Bardana Rate (INR/katta)', 'Transaction Type', 'Goods', 'Amount Received (INR)']
   const rows = entries.map(e => {
     const a = amounts(e)
     const safe = (value: string) => /^[\s]*[=+\-@]|^[\t\r\n]/.test(value) ? `'${value}` : value
-    return [e.date, safe(e.name), safe(e.village), e.party, n(e.quantity), n(e.gross), n(e.net), n(e.rate), a.base, a.commission, a.labor, a.bardana, a.total, a.paid, a.due, a.status, [...new Set(e.payments.map(p => p.mode))].join(', '), quintals(n(e.gross)), quintals(n(e.net)), e.chargesPerKatta ? n(e.labor) : '', e.chargesPerKatta ? n(e.bardana) : '']
+    const sale = isSale(e)
+    return [e.date, safe(e.name), safe(e.village), e.party, n(e.quantity), n(e.gross), n(e.net), n(e.rate), a.base, a.commission, a.labor, a.bardana, a.total, sale ? '' : a.paid, a.due, a.status, [...new Set(e.payments.map(p => p.mode))].join(', '), quintals(n(e.gross)), quintals(n(e.net)), e.chargesPerKatta ? n(e.labor) : '', e.chargesPerKatta ? n(e.bardana) : '', sale ? 'Sale' : 'Purchase', safe(e.goods ?? ''), sale ? a.paid : '']
   })
   const csv = [headers, ...rows].map(row => row.map(value => `"${String(value).replaceAll('"', '""')}"`).join(',')).join('\r\n')
   const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8;' }))
@@ -356,24 +471,37 @@ function exportCsv(entries: Entry[]) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-function Summary({ entries }: { entries: Entry[] }) {
-  const t = totals(entries)
+function Summary({ entries, openDocument }: { entries: Entry[]; openDocument: (doc: KhataDocument) => void }) {
+  const purchases = entries.filter(e => !isSale(e))
+  const t = totals(purchases)
+  const sales = totals(entries.filter(isSale))
+  const metrics = [
+    ['Total purchases', money(t.purchases), 'ledger'], ['Paid to suppliers', money(t.paid), 'wallet'],
+    ['Total sales', money(sales.purchases), 'briefcase'], ['Received from buyers', money(sales.paid), 'wallet'],
+    ['Due to suppliers', money(t.pending), 'wallet'], ['Due from buyers', money(sales.pending), 'wallet'],
+    ['Purchased net weight', weight(t.net), 'wheat', weight(t.net, 'kg')], ['Sold net weight', weight(sales.net), 'wheat', weight(sales.net, 'kg')],
+  ] as const
   return <>
-    <SectionTitle eyebrow="Mandi overview" title="Summary" description="Your purchases, payments, and balances at a glance." />
-    <dl className="grid grid-cols-2 gap-3">{([
-      ['Total purchases', money(t.purchases), 'ledger'], ['Total paid', money(t.paid), 'wallet'], ['Total pending balance', money(t.pending), 'wallet'], ['Total net weight', weight(t.net), 'wheat'],
-    ] as const).map(([label, value, icon]) => <div key={label} className={`${card} p-4`}><div className="mb-3 grid size-10 place-items-center rounded-xl bg-mist text-forest"><Icon name={icon} size={18} /></div><Stat label={label} value={value} detail={label === 'Total net weight' ? weight(t.net, 'kg') : undefined} className={`text-xl ${label === 'Total pending balance' && t.pending > 0 ? 'text-danger' : 'text-forest'}`} /></div>)}</dl>
+    <SectionTitle eyebrow="Mandi overview" title="Summary" description="Purchase and sales totals, settlements, and outstanding balances." />
+    <dl className="grid grid-cols-2 gap-3">{metrics.map(([label, value, icon, detail]) => <div key={label} className={`${card} p-4`}><div className="mb-3 grid size-10 place-items-center rounded-xl bg-mist text-forest"><Icon name={icon} size={18} /></div><Stat label={label} value={value} detail={detail} className="text-xl text-forest" /></div>)}</dl>
     <section className={`${card} mt-3 p-4`}><h2 className="font-display text-lg font-bold">Kissan / Vyapari split</h2><p className="mt-1 text-sm text-muted">Share of total purchase value</p>
-      <div className="mt-4 flex h-3 overflow-hidden rounded-full bg-paper" aria-hidden="true">{parties.map((p, i) => <div key={p} className={i ? 'bg-[#436c9e]' : 'bg-[#467650]'} style={{ width: `${t.purchases ? totals(entries.filter(e => e.party === p)).purchases / t.purchases * 100 : 0}%` }} />)}</div>
-      <div className="mt-4 grid grid-cols-2 gap-3">{parties.map(p => { const list = entries.filter(e => e.party === p); return <div key={p}><Badge value={p} /><p className="mt-1.5 font-bold break-words">{money(totals(list).purchases)}</p><p className="text-sm text-muted">{list.length} {list.length === 1 ? 'entry' : 'entries'}</p></div> })}</div>
+      <div className="mt-4 flex h-3 overflow-hidden rounded-full bg-paper" aria-hidden="true">{parties.map((p, i) => <div key={p} className={i ? 'bg-[#436c9e]' : 'bg-[#467650]'} style={{ width: `${t.purchases ? totals(purchases.filter(e => e.party === p)).purchases / t.purchases * 100 : 0}%` }} />)}</div>
+      <div className="mt-4 grid grid-cols-2 gap-3">{parties.map(p => { const list = purchases.filter(e => e.party === p); return <div key={p}><Badge value={p} /><p className="mt-1.5 font-bold break-words">{money(totals(list).purchases)}</p><p className="text-sm text-muted">{list.length} {list.length === 1 ? 'entry' : 'entries'}</p></div> })}</div>
     </section>
     <button type="button" className={`${primary} mt-4 w-full`} onClick={() => exportCsv(entries)}><Icon name="download" size={18} /> Export to CSV</button>
+    <button type="button" className={`${secondary} mt-2 w-full`} onClick={() => openDocument({
+      title: 'Mandi summary', subtitle: displayDate(dateKey()), sections: [
+        { title: 'Purchases and sales', rows: metrics.map(([label, value, , detail]): DocumentRow => [label, detail ? `${value} (${detail})` : value]) },
+        { title: 'Purchase split', rows: parties.map(p => [p, money(totals(purchases.filter(e => e.party === p)).purchases)]) },
+      ],
+    })}><Icon name="print" size={17} /> Print / Share Summary</button>
   </>
 }
 
 const filters = ['All', 'Kissan', 'Vyapari', 'Pending/Partial', 'Paid', 'Today'] as const
 type Filter = typeof filters[number]
 const navigation = [{ name: 'Ledger', icon: 'ledger' }, { name: 'New Entry', icon: 'plus' }, { name: 'Khata', icon: 'wallet' }, { name: 'Summary', icon: 'chart' }] as const
+const registers = [{ tab: 'Ledger', name: 'Purchases', icon: 'ledger' }, { tab: 'Sales', name: 'Sales', icon: 'briefcase' }, { tab: 'Debit / Credit', name: 'Debit / Credit', icon: 'wallet' }] as const
 
 export default function App() {
   const [entries, setEntries] = useState(load)
@@ -384,6 +512,7 @@ export default function App() {
   const [editingId, setEditingId] = useState('')
   const [draft, setDraft] = useState(blank)
   const [modal, setModal] = useState<{ type: 'pay' | 'delete'; id: string } | null>(null)
+  const [doc, setDoc] = useState<KhataDocument | null>(null)
   const [notice, setNotice] = useState('')
   const [storageError, setStorageError] = useState(false)
 
@@ -399,17 +528,20 @@ export default function App() {
 
   const current = entries.find(e => e.id === editingId)
   const selected = entries.find(e => e.id === modal?.id)
-  const overview = totals(entries)
+  const salesView = tab === 'Sales'
+  const registerEntries = entries.filter(e => isSale(e) === salesView)
+  const overview = totals(registerEntries)
   const today = dateKey()
-  const matching = entries.filter(e => {
+  const matching = registerEntries.filter(e => {
     const status = amounts(e).status
     const match = filter === 'All' || filter === e.party || (filter === 'Today' && e.date === today) || (filter === 'Paid' && status === 'Paid') || (filter === 'Pending/Partial' && status !== 'Paid')
-    return match && `${e.name} ${e.village}`.toLowerCase().includes(query.trim().toLowerCase())
+    return match && `${e.name} ${e.village} ${e.goods ?? ''}`.toLowerCase().includes(query.trim().toLowerCase())
   }).sort((a, b) => b.date.localeCompare(a.date))
 
   function go(next: Tab) {
     if (next === tab) return
-    if (next === 'New Entry') { setEditingId(''); setDraft(blank()) }
+    if (next === 'New Entry') { setEditingId(''); setDraft(blank(salesView ? 'sale' : 'purchase')) }
+    if (next === 'Ledger' || next === 'Sales') { setFilter('All'); setQuery('') }
     setTab(next)
     window.scrollTo(0, 0)
   }
@@ -428,58 +560,70 @@ export default function App() {
     const { status: _status, mode, paid: _paid, ...data } = draft
     const first = current?.payments.find(p => p.initial)
     const payments = [...(value > 0 ? [{ id: first?.id ?? crypto.randomUUID(), date: first?.date ?? draft.date, mode, amount: value, initial: true }] : []), ...(current?.payments.filter(p => !p.initial) ?? [])]
-    const entry = { ...data, ...weights, name: draft.name.trim(), village: draft.village.trim(), payments, id: current?.id ?? crypto.randomUUID() }
+    const entry = { ...data, ...weights, name: draft.name.trim(), village: draft.village.trim(), goods: draft.goods?.trim(), payments, id: current?.id ?? crypto.randomUUID() }
     setEntries(prev => current ? prev.map(e => e.id === current.id ? entry : e) : [entry, ...prev])
     setEditingId('')
     setQuery('')
     setFilter('All')
     setExpanded(entry.id)
-    setNotice(current ? 'Entry updated.' : 'Entry saved to the ledger.')
-    go('Ledger')
+    setNotice(current ? 'Entry updated.' : isSale(entry) ? 'Sale saved to the register.' : 'Purchase saved to the ledger.')
+    go(isSale(entry) ? 'Sales' : 'Ledger')
   }
 
-  return <div className="min-h-dvh bg-[radial-gradient(#d8dfd0_0.75px,transparent_0.75px)] bg-size-[22px_22px] sm:px-4">
+  return <><div className={`min-h-dvh bg-[radial-gradient(#d8dfd0_0.75px,transparent_0.75px)] bg-size-[22px_22px] sm:px-4 ${doc ? 'print:hidden' : ''}`}>
     <div className="mx-auto min-h-dvh max-w-[560px] bg-paper shadow-[0_0_52px_#263d2310] sm:border-x sm:border-[#e1e6da]">
       <header className="flex items-center justify-between gap-2 border-b border-line bg-[#fcfcf7] px-4 py-3.5 sm:px-6">
-        <div className="flex min-w-0 items-center gap-2.5"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-forest text-[#dce9c7]"><Icon name="wheat" size={22} /></div><div className="min-w-0"><p className="font-display text-xl leading-tight font-extrabold tracking-[-.045em]">Mandi Khata<span className="text-[#52734f]">.</span></p><p className="hidden text-xs font-bold tracking-[.10em] text-muted uppercase min-[370px]:block">Purchase tracker</p></div></div>
+        <div className="flex min-w-0 items-center gap-2.5"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-forest text-[#dce9c7]"><Icon name="wheat" size={22} /></div><div className="min-w-0"><p className="font-display text-xl leading-tight font-extrabold tracking-[-.045em]">Mandi Khata<span className="text-[#52734f]">.</span></p><p className="hidden text-xs font-bold tracking-[.10em] text-muted uppercase min-[370px]:block">Trading register</p></div></div>
         <div className="flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-paper px-2.5 py-1.5 text-xs font-bold text-[#415844]"><Icon name="calendar" size={14} /><time dateTime={today}>{displayDate(today, { day: 'numeric', month: 'short', weekday: 'short' })}</time></div>
       </header>
+      <nav aria-label="Business registers" className="grid grid-cols-3 gap-1 border-b border-line bg-[#fcfcf7] px-3 py-1.5 sm:gap-2 sm:px-6 print:hidden">
+        {registers.map(item => {
+          const active = tab === item.tab || (tab === 'New Entry' && item.tab === (isSale(draft) ? 'Sales' : 'Ledger'))
+          return <button key={item.tab} type="button" aria-current={active ? 'page' : undefined} onClick={() => go(item.tab)} className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-1.5 text-sm font-bold ${active ? 'bg-mist text-forest' : 'text-muted hover:bg-paper'}`}><Icon name={item.icon} size={16} className="hidden min-[380px]:block" />{item.name}</button>
+        })}
+      </nav>
       <main className="px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 sm:pt-7">
         {storageError && <p role="alert" className="mb-4 text-sm font-bold text-danger">Local storage is unavailable. Changes will not survive a reload.</p>}
-        {tab === 'Ledger' && <>
-          <SectionTitle eyebrow="Purchase register" title="Purchase ledger" description="Keep every mandi purchase and payment in order." />
+        {(tab === 'Ledger' || salesView) && <>
+          <SectionTitle eyebrow={salesView ? 'Sales register' : 'Purchase register'} title={salesView ? 'Sales ledger' : 'Purchase ledger'} description={salesView ? 'Record who bought your goods and track what they still owe.' : 'Keep every mandi purchase and payment in order.'} />
           <section aria-label="Ledger totals" className="relative isolate overflow-hidden rounded-[20px] border border-[#244d37] bg-[#163d2a] px-4 py-4 text-white shadow-[0_5px_14px_#1b462b20] sm:px-5">
             <GrainArt />
             <div className="relative">
-              <p className="flex items-center gap-2 text-xs font-extrabold tracking-[.15em] text-[#dce9c9] uppercase"><span className="grid size-6 place-items-center rounded-full bg-[#315440]"><Icon name="wallet" size={14} /></span> Total balance due</p>
+              <p className="flex items-center gap-2 text-xs font-extrabold tracking-[.15em] text-[#dce9c9] uppercase"><span className="grid size-6 place-items-center rounded-full bg-[#315440]"><Icon name="wallet" size={14} /></span> {salesView ? 'Total due from buyers' : 'Total due to suppliers'}</p>
               <p className="mt-1.5 font-display text-[clamp(2rem,8vw,2.6rem)] leading-none font-bold tracking-[-.05em] break-words tabular-nums">{money(overview.pending)}</p>
-              <dl className="mt-3.5 flex w-fit max-w-full flex-wrap gap-x-5 gap-y-2 border-t border-[#6a886d] pt-2.5 sm:gap-x-7"><div><dt className="text-sm text-[#dce9c9]">Total purchases</dt><dd className="font-bold tabular-nums">{money(overview.purchases)}</dd></div><div><dt className="text-sm text-[#dce9c9]">Total paid</dt><dd className="font-bold tabular-nums">{money(overview.paid)}</dd></div></dl>
+              <dl className="mt-3.5 flex w-fit max-w-full flex-wrap gap-x-5 gap-y-2 border-t border-[#6a886d] pt-2.5 sm:gap-x-7"><div><dt className="text-sm text-[#dce9c9]">{salesView ? 'Total sales' : 'Total purchases'}</dt><dd className="font-bold tabular-nums">{money(overview.purchases)}</dd></div><div><dt className="text-sm text-[#dce9c9]">{salesView ? 'Total received' : 'Total paid'}</dt><dd className="font-bold tabular-nums">{money(overview.paid)}</dd></div></dl>
             </div>
           </section>
-          <div className="sticky top-0 z-10 -mx-1.5 bg-paper/98 px-1.5 pt-4 pb-2">
-            <div className="flex min-h-11 items-center gap-2.5 rounded-xl border border-line bg-white px-3 text-muted focus-within:border-forest"><Icon name="search" size={19} /><input type="search" aria-label="Search by name or village" placeholder="Search name or village..." value={query} onChange={e => setQuery(e.target.value)} className="min-h-11 w-full min-w-0 bg-transparent text-base text-ink placeholder:text-muted" /></div>
-            <div aria-label="Filter ledger" role="group" className="mt-2 flex flex-wrap gap-x-1.5">{filters.map(f => <button type="button" key={f} aria-pressed={filter === f} onClick={() => setFilter(f)} className="min-h-11 rounded-full text-sm font-bold"><span className={`block rounded-full border px-2.5 py-1.5 sm:px-3 ${filter === f ? 'border-forest bg-forest text-white' : 'border-line bg-white text-[#3c5140] hover:bg-mist'}`}>{f}</span></button>)}</div>
+          <div className="mt-3 flex flex-wrap gap-2 print:hidden">
+            {salesView && <button type="button" className={`${primary} text-sm`} onClick={() => go('New Entry')}><Icon name="plus" size={17} /> New Sale</button>}
+            <button type="button" className={secondary} onClick={() => setDoc(registerDocument(matching, salesView))}><Icon name="print" size={17} /> Print / Share List</button>
+          </div>
+          <div className="sticky top-0 z-10 -mx-1.5 bg-paper/98 px-1.5 pt-4 pb-2 print:hidden">
+            <div className="flex min-h-11 items-center gap-2.5 rounded-xl border border-line bg-white px-3 text-muted focus-within:border-forest"><Icon name="search" size={19} /><input type="search" aria-label="Search by name, village, or goods" placeholder="Search name, village, or goods..." value={query} onChange={e => setQuery(e.target.value)} className="min-h-11 w-full min-w-0 bg-transparent text-base text-ink placeholder:text-muted" /></div>
+            <div aria-label="Filter ledger" role="group" className="mt-2 flex flex-wrap gap-x-1.5">{filters.filter(f => !salesView || (f !== 'Vyapari' && f !== 'Kissan')).map(f => <button type="button" key={f} aria-pressed={filter === f} onClick={() => setFilter(f)} className="min-h-11 rounded-full text-sm font-bold"><span className={`block rounded-full border px-2.5 py-1.5 sm:px-3 ${filter === f ? 'border-forest bg-forest text-white' : 'border-line bg-white text-[#3c5140] hover:bg-mist'}`}>{f}</span></button>)}</div>
           </div>
           <div className="mt-1 mb-2.5 flex flex-wrap items-center justify-between gap-1"><h2 className="font-display text-xl font-extrabold tracking-tight">{filter === 'All' && !query.trim() ? 'Recent entries' : 'Ledger entries'}</h2><span className="rounded-full bg-[#e8eee0] px-2.5 py-1 text-xs font-extrabold text-[#3f5741]">{matching.length} {matching.length === 1 ? 'entry' : 'entries'}</span></div>
-          <div className="space-y-2.5">{matching.length === 0 ? <Empty text={entries.length ? 'No entries match your search or filters.' : 'No purchases yet. Add a new entry to get started.'} /> : matching.map(entry => <LedgerCard key={entry.id} entry={entry} expanded={expanded === entry.id} toggle={() => setExpanded(expanded === entry.id ? '' : entry.id)} edit={() => edit(entry)} remove={() => setModal({ type: 'delete', id: entry.id })} payment={() => setModal({ type: 'pay', id: entry.id })} />)}</div>
-          {entries.some(e => e.id.startsWith('demo-')) && <p className="mt-4 text-sm text-muted">Sample purchases are included to show how the ledger works. You can edit or delete them.</p>}
+          <div className="space-y-2.5">{matching.length === 0 ? <Empty text={registerEntries.length ? 'No entries match your search or filters.' : salesView ? 'No sales yet. Add a sale to start tracking buyers and amounts due.' : 'No purchases yet. Add a new entry to get started.'} /> : matching.map(entry => <LedgerCard key={entry.id} entry={entry} expanded={expanded === entry.id} toggle={() => setExpanded(expanded === entry.id ? '' : entry.id)} edit={() => edit(entry)} remove={() => setModal({ type: 'delete', id: entry.id })} payment={() => setModal({ type: 'pay', id: entry.id })} openReceipt={() => setDoc(receipt(entry))} />)}</div>
+          {registerEntries.some(e => e.id.startsWith('demo-')) && <p className="mt-4 text-sm text-muted">Sample purchases are included to show how the ledger works. You can edit or delete them.</p>}
         </>}
-        {tab === 'New Entry' && <EntryForm key={editingId || 'new'} draft={draft} update={patch => setDraft(prev => ({ ...prev, ...patch }))} entries={entries} editing={current} onSave={save} cancel={() => go('Ledger')} />}
-        {tab === 'Khata' && <Khata entries={entries} />}
-        {tab === 'Summary' && <Summary entries={entries} />}
+        {tab === 'New Entry' && <EntryForm key={editingId || 'new'} draft={draft} update={patch => setDraft(prev => ({ ...prev, ...patch }))} entries={entries} editing={current} onSave={save} cancel={() => go(isSale(draft) ? 'Sales' : 'Ledger')} />}
+        {tab === 'Debit / Credit' && <DebitCredit entries={entries} openDocument={setDoc} />}
+        {tab === 'Khata' && <Khata entries={entries.filter(e => !isSale(e))} openDocument={setDoc} />}
+        {tab === 'Summary' && <Summary entries={entries} openDocument={setDoc} />}
       </main>
-      <nav aria-label="Main navigation" className="fixed inset-x-0 bottom-0 z-20 mx-auto grid max-w-[560px] grid-cols-4 items-end gap-1 border border-line bg-[#fcfcf7] px-2 pt-1.5 pb-[calc(.35rem+env(safe-area-inset-bottom))] shadow-[0_-5px_25px_#1b402011] sm:px-4">
+      <nav aria-label="Main navigation" className="fixed inset-x-0 bottom-0 z-20 mx-auto grid max-w-[560px] grid-cols-4 items-end gap-1 border border-line bg-[#fcfcf7] px-2 pt-1.5 pb-[calc(.35rem+env(safe-area-inset-bottom))] shadow-[0_-5px_25px_#1b402011] sm:px-4 print:hidden">
         {navigation.map(({ name, icon }) => <button type="button" key={name} aria-current={tab === name ? 'page' : undefined} onClick={() => go(name)} className={`relative flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-0.5 py-1 text-xs font-extrabold sm:text-sm ${name === 'New Entry' || tab === name ? 'text-forest' : 'text-muted'}`}>
           <span className={name === 'New Entry' ? '-mt-4 grid size-11 place-items-center rounded-2xl border-2 border-[#fcfcf7] bg-forest text-white shadow-[0_3px_9px_#193e3355]' : `grid h-7 w-11 place-items-center rounded-xl ${tab === name ? 'bg-mist' : ''}`}><Icon name={icon} size={name === 'New Entry' ? 23 : 19} /></span>{name}
         </button>)}
       </nav>
       <div role="status" className={notice ? 'fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-30 mx-auto w-fit max-w-[calc(100%-2rem)] rounded-xl bg-forest px-4 py-2.5 text-sm font-bold text-white shadow-lg' : 'sr-only'}>{notice}</div>
-      {selected && modal?.type === 'pay' && <Modal title="Record payment" onClose={() => setModal(null)}><PaymentForm entry={selected} save={payment => {
+      {doc && <Modal title="Print or share" onClose={() => setDoc(null)}><div className="space-y-3"><DocumentActions doc={doc} /><DocumentView doc={doc} /></div></Modal>}
+      {selected && modal?.type === 'pay' && <Modal title={isSale(selected) ? 'Record payment received' : 'Record payment'} onClose={() => setModal(null)}><PaymentForm entry={selected} save={payment => {
         setEntries(prev => prev.map(e => e.id === selected.id ? { ...e, payments: [...e.payments, payment] } : e))
         setModal(null)
-        setNotice('Payment recorded.')
+        setNotice(isSale(selected) ? 'Collection recorded.' : 'Payment recorded.')
       }} /></Modal>}
-      {selected && modal?.type === 'delete' && <Modal title="Delete entry?" onClose={() => setModal(null)}><p className="text-sm text-muted">The purchase for <strong>{selected.name}</strong> and its payment history will be deleted from this browser.</p><div className="mt-4 flex justify-end gap-2"><button className={secondary} type="button" onClick={() => setModal(null)}>Cancel</button><button className={`${primary} bg-danger hover:bg-[#812624]`} type="button" onClick={() => { setEntries(prev => prev.filter(e => e.id !== selected.id)); setModal(null); setNotice('Entry deleted.') }}>Delete Entry</button></div></Modal>}
+      {selected && modal?.type === 'delete' && <Modal title="Delete entry?" onClose={() => setModal(null)}><p className="text-sm text-muted">The {isSale(selected) ? 'sale' : 'purchase'} for <strong>{selected.name}</strong> and its payment history will be deleted from this browser.</p><div className="mt-4 flex justify-end gap-2"><button className={secondary} type="button" onClick={() => setModal(null)}>Cancel</button><button className={`${primary} bg-danger hover:bg-[#812624]`} type="button" onClick={() => { setEntries(prev => prev.filter(e => e.id !== selected.id)); setModal(null); setNotice('Entry deleted.') }}>Delete Entry</button></div></Modal>}
     </div>
-  </div>
+  </div>{doc && <div className="hidden print:block"><DocumentView doc={doc} /></div>}</>
 }
