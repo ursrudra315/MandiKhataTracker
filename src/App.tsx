@@ -94,31 +94,17 @@ const modes: Mode[] = ['Cash', 'UPI', 'Bank']
 const statuses: Status[] = ['Pending', 'Partial', 'Paid']
 const parties: Party[] = ['Kissan', 'Vyapari']
 const blank = (direction: Direction = 'purchase'): Draft => ({ direction, party: direction === 'sale' ? 'Vyapari' : 'Kissan', date: dateKey(), name: '', village: '', goods: '', quantity: '', gross: '', net: '', rate: '', labor: '', bardana: '', chargesPerKatta: true, commission: '', unit: '%', mode: 'Cash', status: 'Pending', paid: '' })
-const initialEntries = (): Entry[] => {
-  const sample = (id: string, party: Party, name: string, village: string, offset: number, net: string, rate: string, partial: number | 'full', mode: Mode): Entry => {
-    const quantity = Math.ceil(n(net) / 50)
-    const entry = { ...blank(), id, date: dateKey(offset), party, name, village, net, rate, gross: String(n(net) + kgPerKatta * quantity), quantity: String(quantity), labor: '12', bardana: '8', commission: '1.5', payments: [] as Payment[] }
-    if (partial) entry.payments = [{ id: `${id}-payment`, date: entry.date, amount: partial === 'full' ? prices(entry).total : partial, mode, initial: true }]
-    return entry
-  }
-  return [
-    sample('demo-1', 'Kissan', 'Ramesh Patel', 'Rampur', 0, '1250', '52', 40000, 'Cash'),
-    sample('demo-2', 'Vyapari', 'Mahesh Traders', 'Indore', 0, '2100', '47', 'full', 'Bank'),
-    sample('demo-3', 'Kissan', 'Suresh Yadav', 'Manpur', -1, '875', '48', 0, 'Cash'),
-    sample('demo-4', 'Kissan', 'Ramesh Patel', 'Rampur', -3, '640', '51', 'full', 'UPI'),
-    sample('demo-5', 'Vyapari', 'Gupta Trading Co.', 'Mhow', -5, '1480', '49', 50000, 'Bank'),
-  ]
-}
 const key = 'mandi-khata-v1'
-const load = () => {
+const sampleIds = new Set(['demo-1', 'demo-2', 'demo-3', 'demo-4', 'demo-5'])
+const load = (): Entry[] => {
   try {
     const raw = localStorage.getItem(key)
     if (raw) {
       const result = JSON.parse(raw)
-      if (Array.isArray(result)) return result as Entry[]
+      if (Array.isArray(result)) return (result as Entry[]).filter(entry => !sampleIds.has(entry.id))
     }
-  } catch { /* fall back to examples */ }
-  return initialEntries()
+  } catch { /* No readable saved entries. */ }
+  return []
 }
 
 const card = 'rounded-[18px] border border-line bg-white shadow-[0_2px_3px_#203e2405]'
@@ -604,7 +590,6 @@ export default function App() {
           </div>
           <div className="mt-1 mb-2.5 flex flex-wrap items-center justify-between gap-1"><h2 className="font-display text-xl font-extrabold tracking-tight">{filter === 'All' && !query.trim() ? 'Recent entries' : 'Ledger entries'}</h2><span className="rounded-full bg-[#e8eee0] px-2.5 py-1 text-xs font-extrabold text-[#3f5741]">{matching.length} {matching.length === 1 ? 'entry' : 'entries'}</span></div>
           <div className="space-y-2.5">{matching.length === 0 ? <Empty text={registerEntries.length ? 'No entries match your search or filters.' : salesView ? 'No sales yet. Add a sale to start tracking buyers and amounts due.' : 'No purchases yet. Add a new entry to get started.'} /> : matching.map(entry => <LedgerCard key={entry.id} entry={entry} expanded={expanded === entry.id} toggle={() => setExpanded(expanded === entry.id ? '' : entry.id)} edit={() => edit(entry)} remove={() => setModal({ type: 'delete', id: entry.id })} payment={() => setModal({ type: 'pay', id: entry.id })} openReceipt={() => setDoc(receipt(entry))} />)}</div>
-          {registerEntries.some(e => e.id.startsWith('demo-')) && <p className="mt-4 text-sm text-muted">Sample purchases are included to show how the ledger works. You can edit or delete them.</p>}
         </>}
         {tab === 'New Entry' && <EntryForm key={editingId || 'new'} draft={draft} update={patch => setDraft(prev => ({ ...prev, ...patch }))} entries={entries} editing={current} onSave={save} cancel={() => go(isSale(draft) ? 'Sales' : 'Ledger')} />}
         {tab === 'Debit / Credit' && <DebitCredit entries={entries} openDocument={setDoc} />}
