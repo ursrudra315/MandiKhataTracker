@@ -5,6 +5,7 @@ type Party = 'Kissan' | 'Vyapari'
 type Status = 'Pending' | 'Partial' | 'Paid'
 type Mode = 'Cash' | 'UPI' | 'Bank'
 type Tab = 'Ledger' | 'New Entry' | 'Khata' | 'Summary'
+type WeightUnit = 'quintal' | 'kg'
 type Payment = { id: string; date: string; amount: number; mode: Mode; initial?: boolean }
 type Entry = {
   id: string; party: Party; date: string; name: string; village: string
@@ -53,7 +54,13 @@ const dateKey = (offset = 0) => {
 }
 const displayDate = (date: string, options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' }) => new Date(`${date}T12:00:00`).toLocaleDateString('en-IN', options)
 const money = (amount: number) => `${amount < 0 ? '−' : ''}₹${Math.abs(amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
-const weight = (amount: number) => `${amount.toLocaleString('en-IN', { maximumFractionDigits: 3 })} kg`
+const kgPerQuintal = 100
+const kgPerKatta = 2
+const cleanWeight = (value: number) => Number(value.toFixed(9))
+const quintals = (kg: number) => cleanWeight(kg / kgPerQuintal)
+const weight = (kg: number, unit: WeightUnit = 'quintal') =>
+  `${(unit === 'kg' ? kg : quintals(kg)).toLocaleString('en-IN', { maximumFractionDigits: unit === 'kg' ? 3 : 5 })} ${unit}`
+const bothWeights = (kg: number) => `${weight(kg)} (${weight(kg, 'kg')})`
 const n = (value: string) => Number(value) || 0
 const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100
 const prices = (entry: Omit<Entry, 'payments' | 'id'>) => {
@@ -79,7 +86,8 @@ const parties: Party[] = ['Kissan', 'Vyapari']
 const blank = (): Draft => ({ party: 'Kissan', date: dateKey(), name: '', village: '', quantity: '', gross: '', net: '', rate: '', labor: '', bardana: '', commission: '', unit: '%', mode: 'Cash', status: 'Pending', paid: '' })
 const initialEntries = (): Entry[] => {
   const sample = (id: string, party: Party, name: string, village: string, offset: number, net: string, rate: string, partial: number | 'full', mode: Mode): Entry => {
-    const entry = { ...blank(), id, date: dateKey(offset), party, name, village, net, rate, gross: String(n(net) + 24), quantity: String(Math.ceil(n(net) / 50)), labor: '600', bardana: '400', commission: '1.5', payments: [] as Payment[] }
+    const quantity = Math.ceil(n(net) / 50)
+    const entry = { ...blank(), id, date: dateKey(offset), party, name, village, net, rate, gross: String(n(net) + kgPerKatta * quantity), quantity: String(quantity), labor: '600', bardana: '400', commission: '1.5', payments: [] as Payment[] }
     if (partial) entry.payments = [{ id: `${id}-payment`, date: entry.date, amount: partial === 'full' ? prices(entry).total : partial, mode, initial: true }]
     return entry
   }
@@ -111,7 +119,7 @@ const whatsapp = (text: string) => `https://wa.me/?text=${encodeURIComponent(tex
 const parchi = (entry: Entry) => {
   const a = amounts(entry)
   const sign = entry.party === 'Kissan' ? '−' : '+'
-  return whatsapp(`*Mandi Khata · Purchase Parchi*\n${entry.name} (${entry.party}) · ${entry.village}\nDate: ${displayDate(entry.date)}\nQuantity: ${entry.quantity || 0} katta\nGross weight: ${weight(n(entry.gross))}\nNet weight: ${weight(n(entry.net))}\nRate: ${money(n(entry.rate))}\nBase: ${money(a.base)}\nCommission: ${sign}${money(a.commission)}\nLabor: ${sign}${money(n(entry.labor))}\nBardana: +${money(n(entry.bardana))}\n*Final Total: ${money(a.total)}*\nPaid: ${money(a.paid)} (${a.status})\n*Balance Due: ${money(a.due)}*`)
+  return whatsapp(`*Mandi Khata · Purchase Parchi*\n${entry.name} (${entry.party}) · ${entry.village}\nDate: ${displayDate(entry.date)}\nQuantity: ${entry.quantity || 0} katta\nGross weight: ${bothWeights(n(entry.gross))}\nNet weight: ${bothWeights(n(entry.net))}\nRate: ${money(n(entry.rate))}/kg\nBase: ${money(a.base)}\nCommission: ${sign}${money(a.commission)}\nLabor: ${sign}${money(n(entry.labor))}\nBardana: +${money(n(entry.bardana))}\n*Final Total: ${money(a.total)}*\nPaid: ${money(a.paid)} (${a.status})\n*Balance Due: ${money(a.due)}*`)
 }
 
 function Badge({ value }: { value: Party | Status }) {
@@ -127,8 +135,8 @@ function SectionTitle({ eyebrow, title, description }: { eyebrow: string; title:
   </div>
 }
 
-function Stat({ label, value, className = '' }: { label: string; value: string; className?: string }) {
-  return <div className="min-w-0"><dt className="text-sm leading-tight text-muted">{label}</dt><dd className={`mt-1 font-extrabold tracking-tight break-words tabular-nums ${className}`}>{value}</dd></div>
+function Stat({ label, value, detail, className = '' }: { label: string; value: string; detail?: string; className?: string }) {
+  return <div className="min-w-0"><dt className="text-sm leading-tight text-muted">{label}</dt><dd className={`mt-1 font-extrabold tracking-tight break-words tabular-nums ${className}`}>{value}{detail && <span className="block text-sm font-semibold text-muted">{detail}</span>}</dd></div>
 }
 
 function LedgerCard({ entry, expanded, toggle, edit, remove, payment }: { entry: Entry; expanded: boolean; toggle: () => void; edit: () => void; remove: () => void; payment: () => void }) {
@@ -143,8 +151,8 @@ function LedgerCard({ entry, expanded, toggle, edit, remove, payment }: { entry:
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1 min-[410px]:flex-row"><Badge value={entry.party} /><Badge value={a.status} /></div>
       </div>
-      <dl className="mt-3.5 grid grid-cols-[1fr_1fr_1fr_auto] items-end gap-2 border-t border-[#e9ebe4] pt-3 sm:gap-3">
-        <Stat label="Net weight" value={weight(n(entry.net))} />
+      <dl className="mt-3.5 grid grid-cols-[1fr_1fr_1fr_auto] items-start gap-2 border-t border-[#e9ebe4] pt-3 sm:gap-3">
+        <Stat label="Net weight" value={weight(n(entry.net))} detail={weight(n(entry.net), 'kg')} />
         <Stat label="Final total" value={money(a.total)} />
         <Stat label="Balance due" value={money(a.due)} className={a.due > 0 ? 'text-danger' : 'text-forest'} />
         <span className="grid size-7 place-items-center self-center rounded-full bg-paper text-muted"><Icon name="down" size={16} className={expanded ? 'rotate-180' : ''} /></span>
@@ -152,7 +160,7 @@ function LedgerCard({ entry, expanded, toggle, edit, remove, payment }: { entry:
     </button>
     <div id={`details-${entry.id}`} hidden={!expanded} className="space-y-4 border-t border-line px-4 py-4">
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <Stat label="Quantity" value={`${entry.quantity || 0} katta`} /><Stat label="Gross weight" value={weight(n(entry.gross))} /><Stat label="Rate" value={money(n(entry.rate))} />
+        <Stat label="Quantity" value={`${entry.quantity || 0} katta`} /><Stat label="Gross weight" value={weight(n(entry.gross))} detail={weight(n(entry.gross), 'kg')} /><Stat label="Rate" value={`${money(n(entry.rate))}/kg`} />
         <Stat label="Base amount" value={money(a.base)} /><Stat label={`Commission${entry.unit === '%' ? ` (${n(entry.commission)}%)` : ''}`} value={`${sign}${money(a.commission)}`} />
         <Stat label="Labor" value={`${sign}${money(n(entry.labor))}`} /><Stat label="Bardana" value={`+${money(n(entry.bardana))}`} /><Stat label="Amount paid" value={money(a.paid)} />
       </dl>
@@ -172,10 +180,19 @@ function Input({ label, value, onChange, type = 'text', numeric = false, require
   return <label className="block min-w-0 text-sm font-bold">{label}<input className={`${field} mt-1.5 font-medium`} type={numeric ? 'number' : type} inputMode={numeric ? 'decimal' : undefined} min={numeric ? 0 : undefined} step={numeric ? 'any' : undefined} placeholder={placeholder ?? (numeric ? '0' : undefined)} value={value} required={required} onChange={e => onChange(e.target.value)} /></label>
 }
 
-function EntryForm({ draft, update, entries, editing, onSave, cancel }: { draft: Draft; update: (patch: Partial<Draft>) => void; entries: Entry[]; editing?: Entry; onSave: (payment: number) => void; cancel: () => void }) {
+function EntryForm({ draft, update, entries, editing, onSave, cancel }: { draft: Draft; update: (patch: Partial<Draft>) => void; entries: Entry[]; editing?: Entry; onSave: (payment: number, weights: Pick<Entry, 'gross' | 'net'>) => void; cancel: () => void }) {
   const [error, setError] = useState('')
   const [suggest, setSuggest] = useState(false)
-  const a = prices(draft)
+  const [weightUnit, setWeightUnit] = useState<WeightUnit>('quintal')
+  const [grossInput, setGrossInput] = useState(() => draft.gross ? String(quintals(n(draft.gross))) : '')
+  const grossKg = cleanWeight(n(grossInput) * (weightUnit === 'quintal' ? kgPerQuintal : 1))
+  const deductionKg = cleanWeight(n(draft.quantity) * kgPerKatta)
+  const calculatedNetKg = cleanWeight(grossKg - deductionKg)
+  const keepRecordedNet = !!editing && grossKg === cleanWeight(n(editing.gross)) &&
+    n(draft.quantity) === n(editing.quantity) && calculatedNetKg !== n(editing.net)
+  const netKg = keepRecordedNet ? n(draft.net) : calculatedNetKg
+  const weights = { gross: grossInput ? String(grossKg) : '', net: grossInput || keepRecordedNet ? String(netKg) : '' }
+  const a = prices({ ...draft, ...weights })
   const laterPaid = round(editing?.payments.filter(p => !p.initial).reduce((sum, p) => sum + p.amount, 0) ?? 0)
   const first = draft.status === 'Paid' ? Math.max(0, round(a.total - laterPaid)) : draft.status === 'Pending' ? 0 : round(n(draft.paid))
   const paid = round(first + laterPaid)
@@ -185,15 +202,16 @@ function EntryForm({ draft, update, entries, editing, onSave, cancel }: { draft:
   function submit(e: FormEvent) {
     e.preventDefault()
     if (!draft.name.trim() || !draft.village.trim()) return setError('Enter a name and village.')
-    if (n(draft.net) <= 0 || n(draft.rate) <= 0) return setError('Net weight and rate must be greater than zero.')
+    if (!keepRecordedNet && netKg <= 0) return setError('Gross weight must be greater than the katta deduction.')
+    if (n(draft.rate) <= 0) return setError('Rate must be greater than zero.')
     if (a.total < 0) return setError('Charges cannot make the final total negative.')
     if (due < 0) return setError('Amount paid cannot exceed the final total.')
     if (draft.status === 'Pending' && paid > 0) return setError('This entry already has recorded payments. Select Partial or Paid.')
     if (draft.status === 'Partial' && (paid <= 0 || due <= 0)) return setError('Enter a partial payment greater than zero and less than the final total.')
     setError('')
-    onSave(first)
+    onSave(first, weights)
   }
-  const numeric = (label: string, k: 'quantity' | 'gross' | 'net' | 'rate' | 'labor' | 'bardana' | 'commission', required = false) => <Input key={k} label={label} value={draft[k]} onChange={value => update({ [k]: value })} numeric required={required} />
+  const numeric = (label: string, k: 'quantity' | 'rate' | 'labor' | 'bardana' | 'commission', required = false) => <Input key={k} label={label} value={draft[k]} onChange={value => update({ [k]: value })} numeric required={required} />
   return <>
     <SectionTitle eyebrow="Purchase register" title={editing ? 'Edit entry' : 'New entry'} description="Record a mandi purchase and its payment in one place." />
     <form onSubmit={submit} className="space-y-3">
@@ -210,8 +228,26 @@ function EntryForm({ draft, update, entries, editing, onSave, cancel }: { draft:
           <Input label="Village" value={draft.village} onChange={village => update({ village })} required placeholder="Village name" />
         </div>
       </section>
-      <section className={`${card} p-4`}><h2 className="mb-3 font-display text-lg font-bold">Purchase details</h2>
-        <div className="grid grid-cols-2 gap-3">{numeric('Quantity (katta)', 'quantity')}{numeric('Gross weight (kg)', 'gross')}{numeric('Net weight (kg)', 'net', true)}{numeric('Rate (₹)', 'rate', true)}{numeric('Labor (₹)', 'labor')}{numeric('Bardana / katta (₹)', 'bardana')}</div>
+      <section className={`${card} p-4`}>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 className="font-display text-lg font-bold">Purchase details</h2>
+          <div className="flex gap-1 rounded-xl bg-paper p-1" role="group" aria-label="Weight unit">
+            {(['quintal', 'kg'] as const).map(unit => <button type="button" key={unit} aria-pressed={weightUnit === unit} onClick={() => {
+              if (unit === weightUnit) return
+              setGrossInput(grossInput ? String(unit === 'kg' ? grossKg : quintals(grossKg)) : '')
+              setWeightUnit(unit)
+            }} className={`min-h-11 min-w-11 rounded-lg px-2.5 text-sm font-bold ${weightUnit === unit ? 'bg-forest text-white' : 'text-forest'}`}>{unit === 'quintal' ? 'Quintal' : 'kg'}</button>)}
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          {numeric('Quantity (katta)', 'quantity', !keepRecordedNet)}
+          <Input label={`Gross weight (${weightUnit})`} value={grossInput} onChange={setGrossInput} numeric required={!keepRecordedNet} />
+          <div className="col-span-2 rounded-xl bg-mist px-3 py-2.5" aria-live="polite">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1"><span className="text-sm font-bold">Net weight</span><span className="font-bold text-forest tabular-nums">{weights.net ? weight(netKg, weightUnit) : '—'}</span></div>
+            <p className="mt-1 text-sm text-muted">{keepRecordedNet ? 'Previously saved net weight. Change quantity or gross weight to recalculate.' : <>Gross weight minus 2 kg per katta{deductionKg > 0 && ` · Deduction: ${weight(deductionKg, weightUnit)}`}</>}</p>
+            {weights.net && <p className="mt-1 text-sm text-muted">Equivalent: {weight(netKg, weightUnit === 'quintal' ? 'kg' : 'quintal')}</p>}
+          </div>
+          {numeric('Rate (₹/kg)', 'rate', true)}{numeric('Labor (₹)', 'labor')}{numeric('Bardana / katta (₹)', 'bardana')}
+        </div>
       </section>
       <section className={`${card} space-y-3 p-4`}>
         <div className="flex items-center justify-between gap-2"><h2 className="font-display text-lg font-bold">Variable commission</h2>
@@ -297,11 +333,11 @@ function Khata({ entries }: { entries: Entry[] }) {
 }
 
 function exportCsv(entries: Entry[]) {
-  const headers = ['Date', 'Name', 'Village', 'Party Type', 'Quantity (katta)', 'Gross Weight (kg)', 'Net Weight (kg)', 'Rate (INR)', 'Base Amount (INR)', 'Commission (INR)', 'Labor (INR)', 'Bardana (INR)', 'Final Total (INR)', 'Amount Paid (INR)', 'Balance Due (INR)', 'Payment Status', 'Payment Modes']
+  const headers = ['Date', 'Name', 'Village', 'Party Type', 'Quantity (katta)', 'Gross Weight (kg)', 'Net Weight (kg)', 'Rate (INR/kg)', 'Base Amount (INR)', 'Commission (INR)', 'Labor (INR)', 'Bardana (INR)', 'Final Total (INR)', 'Amount Paid (INR)', 'Balance Due (INR)', 'Payment Status', 'Payment Modes', 'Gross Weight (quintal)', 'Net Weight (quintal)']
   const rows = entries.map(e => {
     const a = amounts(e)
     const safe = (value: string) => /^[\s]*[=+\-@]|^[\t\r\n]/.test(value) ? `'${value}` : value
-    return [e.date, safe(e.name), safe(e.village), e.party, n(e.quantity), n(e.gross), n(e.net), n(e.rate), a.base, a.commission, n(e.labor), n(e.bardana), a.total, a.paid, a.due, a.status, [...new Set(e.payments.map(p => p.mode))].join(', ')]
+    return [e.date, safe(e.name), safe(e.village), e.party, n(e.quantity), n(e.gross), n(e.net), n(e.rate), a.base, a.commission, n(e.labor), n(e.bardana), a.total, a.paid, a.due, a.status, [...new Set(e.payments.map(p => p.mode))].join(', '), quintals(n(e.gross)), quintals(n(e.net))]
   })
   const csv = [headers, ...rows].map(row => row.map(value => `"${String(value).replaceAll('"', '""')}"`).join(',')).join('\r\n')
   const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8;' }))
@@ -318,7 +354,7 @@ function Summary({ entries }: { entries: Entry[] }) {
     <SectionTitle eyebrow="Mandi overview" title="Summary" description="Your purchases, payments, and balances at a glance." />
     <dl className="grid grid-cols-2 gap-3">{([
       ['Total purchases', money(t.purchases), 'ledger'], ['Total paid', money(t.paid), 'wallet'], ['Total pending balance', money(t.pending), 'wallet'], ['Total net weight', weight(t.net), 'wheat'],
-    ] as const).map(([label, value, icon]) => <div key={label} className={`${card} p-4`}><div className="mb-3 grid size-10 place-items-center rounded-xl bg-mist text-forest"><Icon name={icon} size={18} /></div><Stat label={label} value={value} className={`text-xl ${label === 'Total pending balance' && t.pending > 0 ? 'text-danger' : 'text-forest'}`} /></div>)}</dl>
+    ] as const).map(([label, value, icon]) => <div key={label} className={`${card} p-4`}><div className="mb-3 grid size-10 place-items-center rounded-xl bg-mist text-forest"><Icon name={icon} size={18} /></div><Stat label={label} value={value} detail={label === 'Total net weight' ? weight(t.net, 'kg') : undefined} className={`text-xl ${label === 'Total pending balance' && t.pending > 0 ? 'text-danger' : 'text-forest'}`} /></div>)}</dl>
     <section className={`${card} mt-3 p-4`}><h2 className="font-display text-lg font-bold">Kissan / Vyapari split</h2><p className="mt-1 text-sm text-muted">Share of total purchase value</p>
       <div className="mt-4 flex h-3 overflow-hidden rounded-full bg-paper" aria-hidden="true">{parties.map((p, i) => <div key={p} className={i ? 'bg-[#436c9e]' : 'bg-[#467650]'} style={{ width: `${t.purchases ? totals(entries.filter(e => e.party === p)).purchases / t.purchases * 100 : 0}%` }} />)}</div>
       <div className="mt-4 grid grid-cols-2 gap-3">{parties.map(p => { const list = entries.filter(e => e.party === p); return <div key={p}><Badge value={p} /><p className="mt-1.5 font-bold break-words">{money(totals(list).purchases)}</p><p className="text-sm text-muted">{list.length} {list.length === 1 ? 'entry' : 'entries'}</p></div> })}</div>
@@ -376,11 +412,11 @@ export default function App() {
     setTab('New Entry')
     window.scrollTo(0, 0)
   }
-  function save(value: number) {
+  function save(value: number, weights: Pick<Entry, 'gross' | 'net'>) {
     const { status: _status, mode, paid: _paid, ...data } = draft
     const first = current?.payments.find(p => p.initial)
     const payments = [...(value > 0 ? [{ id: first?.id ?? crypto.randomUUID(), date: first?.date ?? draft.date, mode, amount: value, initial: true }] : []), ...(current?.payments.filter(p => !p.initial) ?? [])]
-    const entry = { ...data, name: draft.name.trim(), village: draft.village.trim(), payments, id: current?.id ?? crypto.randomUUID() }
+    const entry = { ...data, ...weights, name: draft.name.trim(), village: draft.village.trim(), payments, id: current?.id ?? crypto.randomUUID() }
     setEntries(prev => current ? prev.map(e => e.id === current.id ? entry : e) : [entry, ...prev])
     setEditingId('')
     setQuery('')
