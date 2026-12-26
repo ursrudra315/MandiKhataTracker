@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { emptySnapshot, maxLedgerEntries, planBackupRestore, withoutSamples, type CloudAccount, type Entry, type LedgerSnapshot } from '@/lib/ledger-data'
+import { isEntryList } from '@/lib/device-ledger'
 
 type LocalCopy = LedgerSnapshot & { dirty?: boolean }
 type Phase = 'checking' | 'local' | 'syncing' | 'synced' | 'pending' | 'expired' | 'conflict'
@@ -13,20 +14,6 @@ const staleMessage = 'This ledger changed in another tab. Your action was not sa
 function isAccount(value: unknown): value is CloudAccount {
   return !!value && typeof value === 'object' && 'id' in value && typeof value.id === 'string' &&
     !!value.id && 'email' in value && typeof value.email === 'string'
-}
-// Check the shape required to read the ledger, not the stricter cloud/import
-// limits. Older device copies can contain values outside those limits.
-function isEntryList(value: unknown): value is Entry[] {
-  return Array.isArray(value) && value.every(entry => entry &&
-    ['id', 'date', 'name', 'village', 'quantity', 'gross', 'net', 'rate', 'labor', 'bardana', 'commission']
-      .every(key => typeof entry[key] === 'string') &&
-    (entry.goods === undefined || typeof entry.goods === 'string') &&
-    (entry.party === 'Kissan' || entry.party === 'Vyapari') &&
-    (entry.unit === '%' || entry.unit === '₹') &&
-    Array.isArray(entry.payments) && entry.payments.every((payment: unknown) =>
-      !!payment && typeof payment === 'object' && 'id' in payment && typeof payment.id === 'string' &&
-      'date' in payment && typeof payment.date === 'string' && 'amount' in payment && typeof payment.amount === 'number' &&
-      Number.isFinite(payment.amount) && 'mode' in payment && typeof payment.mode === 'string'))
 }
 function readCopy(raw: string | null, owner: CloudAccount | null): LocalCopy {
   if (raw === null) return emptySnapshot()

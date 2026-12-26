@@ -1,0 +1,23 @@
+{
+  "name": "mandi-khata-portable",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.3",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "6.0.0",
+    "@fontsource-variable/manrope": "6.0.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "tailwindcss": "4.3.5",
+    "vite": "8.4.6"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

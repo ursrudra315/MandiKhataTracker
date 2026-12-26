@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { maxBackupFileBytes, parseBackupFile, planBackupRestore, type Direction, type Entry, type Mode, type Party, type Payment } from '@/lib/ledger-data'
 import { useLedgerBackup } from './useLedgerBackup'
+import type { DeviceLedger } from '@/lib/device-ledger'
 
 type Status = 'Pending' | 'Partial' | 'Paid'
 type Tab = 'Ledger' | 'Sales' | 'Debit / Credit' | 'New Entry' | 'Khata' | 'Summary'
@@ -538,13 +539,14 @@ function PeriodFilter({ period, today, entries, onChange }: { period: LedgerPeri
   </fieldset>
 }
 
-function PortableBackup({ backup, disabled }: { backup: ReturnType<typeof useLedgerBackup>; disabled: boolean }) {
+function PortableBackup({ backup, disabled }: { backup: DeviceLedger | ReturnType<typeof useLedgerBackup>; disabled: boolean }) {
   const picker = useRef<HTMLInputElement>(null)
   const restoreButton = useRef<HTMLButtonElement>(null)
   const [reading, setReading] = useState(false)
   const [file, setFile] = useState<{ name: string; entries: Entry[] } | null>(null)
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null)
   const preview = file ? planBackupRestore(backup.entries, file.entries) : null
+  const cloud = 'authenticate' in backup ? backup : null
 
   async function choose(selected: File) {
     setFile(null)
@@ -566,7 +568,9 @@ function PortableBackup({ backup, disabled }: { backup: ReturnType<typeof useLed
   return <section aria-labelledby="backup-file-title" className="space-y-3 rounded-xl border border-line bg-paper p-3">
     <div>
       <h3 id="backup-file-title" className="font-display font-extrabold">Backup file</h3>
-      <p className="mt-1 text-sm text-muted">Download the JSON file and save it in Google Drive or another folder you control. On another phone, download it from Drive and choose it here. No Google sign-in is needed in Mandi Khata.</p>
+      <p className="mt-1 text-sm text-muted">{cloud
+        ? 'Download the JSON file and save it in Google Drive or another folder you control. On another phone, download it from Drive and choose it here. No Google sign-in is needed in Mandi Khata.'
+        : 'Entries stay in this browser. Download a JSON backup after important changes and keep it somewhere private. To move to another device, open this site there and restore the file.'}</p>
     </div>
     <div className="flex flex-wrap gap-2">
       <button type="button" disabled={disabled} className={`${secondary} disabled:cursor-not-allowed`} onClick={backup.download}><Icon name="download" size={17} /> {backup.recoveryAvailable ? 'Download Unreadable Copy' : 'Download Device Backup'}</button>
@@ -580,11 +584,11 @@ function PortableBackup({ backup, disabled }: { backup: ReturnType<typeof useLed
     {file && preview && <div className="space-y-2 rounded-xl border border-line bg-surface p-3">
       <p className="text-sm font-bold wrap-break-word">{file.name}</p>
       <p role="status" className="text-sm text-muted">{preview.incoming.length} to restore · {preview.skipped} with matching IDs skipped. Existing entries and their payment history stay unchanged.</p>
-      {preview.incoming.length > 0 && <p className="text-sm text-muted">{backup.account ? <>Saved on this device for <strong className="break-all text-ink">{backup.account.email}</strong> and queued for cloud backup. If the cloud copy is newer, sync pauses and asks you which copy to use.</> : 'Saved only in this browser. To back up restored entries to your cloud account, sign in and restore the file there.'}</p>}
+      {preview.incoming.length > 0 && <p className="text-sm text-muted">{cloud?.account ? <>Saved on this device for <strong className="break-all text-ink">{cloud.account.email}</strong> and queued for cloud backup. If the cloud copy is newer, sync pauses and asks you which copy to use.</> : cloud ? 'Saved only in this browser. To back up restored entries to your cloud account, sign in and restore the file there.' : 'Restored entries will be saved only in this browser. This does not change the original backup file.'}</p>}
       <div className="flex flex-wrap gap-2">
         {preview.incoming.length > 0 && <button type="button" disabled={disabled} className={`${primary} text-sm disabled:cursor-not-allowed`} onClick={async () => {
           const result = await backup.restore(file.entries, backup.entries)
-          if ('error' in result) { setMessage({ text: result.error, error: true }); return }
+          if ('error' in result && typeof result.error === 'string') { setMessage({ text: result.error, error: true }); return }
           setFile(null)
           restoreButton.current?.focus()
           setMessage({ text: `${result.added} ${result.added === 1 ? 'entry' : 'entries'} restored on this device. ${result.skipped ? `${result.skipped} already present and kept unchanged.` : ''}` })
@@ -642,7 +646,11 @@ function BackupControls({ backup, dismiss }: { backup: ReturnType<typeof useLedg
 }
 
 export default function App() {
-  const backup = useLedgerBackup()
+  return <LedgerRegister backup={useLedgerBackup()} />
+}
+
+export function LedgerRegister({ backup }: { backup: DeviceLedger | ReturnType<typeof useLedgerBackup> }) {
+  const cloud = 'authenticate' in backup ? backup : null
   const { entries, setEntries, storageError } = backup
   const [showBackup, setShowBackup] = useState(false)
   const [darkMode, setDarkMode] = useState(false)
@@ -675,7 +683,7 @@ export default function App() {
     setDraft(blank())
     setModal(null)
     setDoc(null)
-  }, [backup.account?.id])
+  }, [cloud?.account?.id])
   useEffect(() => {
     if (!notice) return
     const timer = window.setTimeout(() => setNotice(''), 3200)
@@ -749,17 +757,17 @@ export default function App() {
         })}
       </nav>
       <div className="flex items-center justify-between gap-2 border-b border-line bg-chrome px-4 py-1.5 text-sm sm:px-6 print:hidden">
-        <p role="status" className="flex items-center gap-2 text-muted"><span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${backup.phase === 'synced' ? 'bg-forest' : 'bg-warning-text'}`} />
-          {storageError ? 'Device storage needs attention' : ({ checking: 'Checking cloud backup…', local: 'On this device only', syncing: 'Backing up to the cloud…', synced: 'Backed up to cloud', pending: 'Saved here · Cloud backup pending', expired: 'Sign in again to sync', conflict: 'Device and cloud copies differ' })[backup.phase]}
+        <p role="status" className="flex items-center gap-2 text-muted"><span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${cloud?.phase === 'synced' ? 'bg-forest' : 'bg-warning-text'}`} />
+          {storageError ? 'Device storage needs attention' : cloud ? ({ checking: 'Checking cloud backup…', local: 'On this device only', syncing: 'Backing up to the cloud…', synced: 'Backed up to cloud', pending: 'Saved here · Cloud backup pending', expired: 'Sign in again to sync', conflict: 'Device and cloud copies differ' })[cloud.phase] : 'This browser only · Manual backup'}
         </p>
-        <button type="button" onClick={() => setShowBackup(true)} className="flex min-h-11 shrink-0 items-center rounded-lg px-2 font-bold text-forest">{backup.phase === 'local' || backup.phase === 'expired' ? 'Sign In' : 'Manage'}</button>
+        <button type="button" onClick={() => setShowBackup(true)} className="flex min-h-11 shrink-0 items-center rounded-lg px-2 font-bold text-forest">{cloud ? (cloud.phase === 'local' || cloud.phase === 'expired' ? 'Sign In' : 'Manage') : 'Backup files'}</button>
       </div>
       <main className="px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 sm:pt-7">
         {storageError && <p role="alert" className="mb-4 text-sm font-bold text-danger">{storageError}</p>}
-        {backup.cloudError && backup.account && <p className="mb-4 text-sm text-muted">{backup.cloudError}</p>}
-        {backup.phase === 'conflict' && <div className={`${card} mb-4 space-y-2 p-3 print:hidden`}>
+        {cloud?.cloudError && cloud.account && <p className="mb-4 text-sm text-muted">{cloud.cloudError}</p>}
+        {cloud?.phase === 'conflict' && <div className={`${card} mb-4 space-y-2 p-3 print:hidden`}>
           <p className="text-sm text-muted">Another device changed the cloud ledger. Neither copy was overwritten.</p>
-          <div className="flex flex-wrap gap-2"><button className={secondary} type="button" onClick={() => backup.resolve('cloud')}>Open Cloud Copy</button><button className={secondary} type="button" onClick={() => backup.resolve('device')}>Back Up Device Copy</button></div>
+          <div className="flex flex-wrap gap-2"><button className={secondary} type="button" onClick={() => cloud.resolve('cloud')}>Open Cloud Copy</button><button className={secondary} type="button" onClick={() => cloud.resolve('device')}>Back Up Device Copy</button></div>
         </div>}
         {(tab === 'Ledger' || salesView) && <>
           <SectionTitle eyebrow={salesView ? 'Sales register' : 'Purchase register'} title={salesView ? 'Sales ledger' : 'Purchase ledger'} description={salesView ? 'Record who bought your goods and track what they still owe.' : 'Keep every mandi purchase and payment in order.'} />
@@ -795,7 +803,9 @@ export default function App() {
         </button>)}
       </nav>
       <div role="status" className={notice ? 'fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-30 mx-auto w-fit max-w-[calc(100%-2rem)] rounded-xl bg-action px-4 py-2.5 text-sm font-bold text-white shadow-lg' : 'sr-only'}>{notice}</div>
-      {showBackup && <Modal title="Backup and restore" onClose={() => setShowBackup(false)}><BackupControls backup={backup} dismiss={() => setShowBackup(false)} /></Modal>}
+      {showBackup && <Modal title="Backup and restore" onClose={() => setShowBackup(false)}>{cloud
+        ? <BackupControls backup={cloud} dismiss={() => setShowBackup(false)} />
+        : <PortableBackup backup={backup} disabled={backup.phase === 'checking'} />}</Modal>}
       {doc && <Modal title="Print or share" onClose={() => setDoc(null)}><div className="space-y-3"><DocumentActions doc={doc} /><DocumentView doc={doc} /></div></Modal>}
       {selected && modal?.type === 'pay' && <Modal title={isSale(selected) ? 'Record payment received' : 'Record payment'} onClose={() => setModal(null)}><PaymentForm entry={selected} save={async payment => {
         if (!await setEntries(prev => prev.map(e => e.id === selected.id ? { ...e, payments: [...e.payments, payment] } : e))) return

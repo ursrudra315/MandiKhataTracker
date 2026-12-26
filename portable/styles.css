@@ -1,0 +1,10 @@
+@import '@fontsource-variable/dm-sans';
+@import '@fontsource-variable/manrope';
+@import 'tailwindcss' source(none);
+@import '../src/app/(frontend)/mandi-tokens.css';
+@source '../src/app/(frontend)/MandiApp.tsx';
+
+@theme {
+  --font-sans: 'DM Sans Variable', system-ui, sans-serif;
+  --font-display: 'Manrope Variable', 'DM Sans Variable', system-ui, sans-serif;
+}

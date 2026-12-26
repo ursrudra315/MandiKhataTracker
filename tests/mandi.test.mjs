@@ -7,6 +7,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript'
 import * as ledger from '../src/lib/ledger-data.ts'
+import * as deviceLedger from '../src/lib/device-ledger.ts'
 import * as sessionRequest from '../src/lib/session-request.ts'
 
 const appPath = '../src/app/(frontend)/'
@@ -317,7 +318,7 @@ const cacheKey = owner => `mandi-backup-v1:${owner.id}`
 // Run the actual hook logic with deterministic React slots and in-memory browser
 // APIs. Nothing here opens the app, reads user storage, or starts a real request.
 const lockQueues = new WeakMap()
-function ledgerDevice(initial = new Map(), { lockSupport = true } = {}) {
+function ledgerDevice(initial = new Map(), { lockSupport = true, portable = false } = {}) {
   const slots = []
   const effects = []
   const downloads = []
@@ -335,8 +336,11 @@ function ledgerDevice(initial = new Map(), { lockSupport = true } = {}) {
     },
     removeItem: key => initial.delete(key),
   }
-  const { useLedgerBackup } = loadSource(`${appPath}useLedgerBackup.ts`, {
+  const { useLedgerBackup, useDeviceLedger } = loadSource(portable ? '../portable/useDeviceLedger.ts' : `${appPath}useLedgerBackup.ts`, {
     '@/lib/ledger-data': ledger,
+    '@/lib/device-ledger': deviceLedger,
+    '../src/lib/ledger-data': ledger,
+    '../src/lib/device-ledger': deviceLedger,
     react: {
       useState(value) {
         const i = cursor++
@@ -367,7 +371,7 @@ function ledgerDevice(initial = new Map(), { lockSupport = true } = {}) {
   function render() {
     cursor = 0
     effects.length = 0
-    view = useLedgerBackup()
+    view = (portable ? useDeviceLedger : useLedgerBackup)()
     return view
   }
   return {
@@ -483,7 +487,7 @@ test('app action callbacks create, record payment, edit without losing history, 
   await device.start()
   const state = []
   let cursor = 0
-  const { default: App } = loadSource(`${appPath}MandiApp.tsx`, {
+  const { LedgerRegister } = loadSource(`${appPath}MandiApp.tsx`, {
     '@/lib/ledger-data': ledger, './useLedgerBackup': { useLedgerBackup: device.render },
     react: {
       useState(value) {
@@ -501,7 +505,7 @@ test('app action callbacks create, record payment, edit without losing history, 
       return predicate(node) ? node : walk(node.props.children)
     }
     cursor = 0
-    const result = walk(App())
+    const result = walk(LedgerRegister({ backup: device.render() }))
     assert.ok(result, 'required action is present')
     return result.props
   }
@@ -591,4 +595,50 @@ test('an older cloud response does not replace a newer device ledger', async () 
   assert.match(view.cloudError, /older revision/)
   assert.deepEqual(view.entries, [entry()])
   assert.equal(stored.get(cacheKey(owner)), raw)
+})
+
+test('portable restore works without network, keeps matching payments, and exports the same JSON format', async () => {
+  const key = 'mandi-portable-ledger-v1'
+  const existing = entry({ payments: [payment(35)] })
+  const incoming = entry({ id: 'imported', payments: [payment(45)] })
+  const stored = new Map([[key, JSON.stringify([existing])]])
+  const device = ledgerDevice(stored, { portable: true })
+  let requests = 0
+  device.setNetwork(async () => { requests++; throw Error('portable ledger should not fetch') })
+  const view = await device.start()
+  const decoded = ledger.parseBackupFile(JSON.stringify({ version: 1, entries: [entry(), incoming] }))
+  assert.deepEqual(await view.restore(decoded, view.entries), { added: 1, skipped: 1 })
+  const reopened = await ledgerDevice(stored, { portable: true }).start()
+  assert.deepEqual(reopened.entries, [incoming, existing])
+  device.render().download()
+  assert.deepEqual(ledger.parseBackupFile(await device.downloads[0].text()), [incoming, existing])
+  assert.equal(requests, 0)
+})
+
+test('portable writes fail closed on stale-tab and quota failures', async () => {
+  const key = 'mandi-portable-ledger-v1'
+  const stored = new Map([[key, JSON.stringify([entry()])]])
+  const first = ledgerDevice(stored, { portable: true })
+  const other = ledgerDevice(stored, { portable: true })
+  const a = await first.start()
+  const b = await other.start()
+  const latest = entry({ id: 'latest' })
+  assert.deepEqual(await Promise.all([a.setEntries(() => [latest]), b.setEntries(() => [])]), [true, false])
+  assert.deepEqual(JSON.parse(stored.get(key)), [latest])
+  first.setQuota(true)
+  assert.equal(await first.render().setEntries(() => []), false)
+  assert.deepEqual(JSON.parse(stored.get(key)), [latest])
+})
+
+test('portable startup preserves an unreadable stored ledger and can download its original contents', async () => {
+  const key = 'mandi-portable-ledger-v1'
+  const damaged = '{"fixture":'
+  const stored = new Map([[key, damaged]])
+  const device = ledgerDevice(stored, { portable: true })
+  const view = await device.start()
+  assert.equal(view.recoveryAvailable, true)
+  assert.equal(await view.setEntries(() => [entry()]), false)
+  view.download()
+  assert.equal(await device.downloads[0].text(), damaged)
+  assert.equal(stored.get(key), damaged)
 })

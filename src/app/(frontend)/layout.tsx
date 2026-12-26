@@ -7,7 +7,7 @@ import {
   sanitizeHtmlAttribute,
 } from "@/lib/make-site-settings"
 import "./styles.css"
-import "./mandi-theme.css"
+import "./mandi-web.css"
 
 const defaultTitle = "Mandi Khata"
 const title = makeSiteSettings.title ?? defaultTitle
