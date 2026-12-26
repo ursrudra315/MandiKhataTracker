@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import type { Direction, Entry, Mode, Party, Payment } from '@/lib/ledger-data'
+import { maxBackupFileBytes, parseBackupFile, planBackupRestore, type Direction, type Entry, type Mode, type Party, type Payment } from '@/lib/ledger-data'
 import { useLedgerBackup } from './useLedgerBackup'
 
 type Status = 'Pending' | 'Partial' | 'Paid'
@@ -494,6 +494,64 @@ type Filter = typeof filters[number]
 const navigation = [{ name: 'Ledger', icon: 'ledger' }, { name: 'New Entry', icon: 'plus' }, { name: 'Khata', icon: 'wallet' }, { name: 'Summary', icon: 'chart' }] as const
 const registers = [{ tab: 'Ledger', name: 'Purchases', icon: 'ledger' }, { tab: 'Sales', name: 'Sales', icon: 'briefcase' }, { tab: 'Debit / Credit', name: 'Debit / Credit', icon: 'wallet' }] as const
 
+function PortableBackup({ backup, disabled }: { backup: ReturnType<typeof useLedgerBackup>; disabled: boolean }) {
+  const picker = useRef<HTMLInputElement>(null)
+  const restoreButton = useRef<HTMLButtonElement>(null)
+  const [reading, setReading] = useState(false)
+  const [file, setFile] = useState<{ name: string; entries: Entry[] } | null>(null)
+  const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null)
+  const preview = file ? planBackupRestore(backup.entries, file.entries) : null
+
+  async function choose(selected: File) {
+    setFile(null)
+    setMessage(null)
+    if (selected.size > maxBackupFileBytes) {
+      setMessage({ text: 'This backup exceeds 12 MB. Choose a smaller Mandi Khata JSON backup.', error: true })
+      return
+    }
+    setReading(true)
+    try {
+      const entries = parseBackupFile(await selected.text())
+      if (!entries) setMessage({ text: 'This is not a valid Mandi Khata backup. Choose the original .json file, not a CSV or PDF.', error: true })
+      else setFile({ name: selected.name, entries })
+    } catch {
+      setMessage({ text: 'The file could not be read. Download it to your phone and try again.', error: true })
+    } finally { setReading(false) }
+  }
+
+  return <section aria-labelledby="backup-file-title" className="space-y-3 rounded-xl border border-line bg-paper p-3">
+    <div>
+      <h3 id="backup-file-title" className="font-display font-extrabold">Backup file</h3>
+      <p className="mt-1 text-sm text-muted">Download the JSON file and save it in Google Drive or another folder you control. On another phone, download it from Drive and choose it here. No Google sign-in is needed in Mandi Khata.</p>
+    </div>
+    <div className="flex flex-wrap gap-2">
+      <button type="button" disabled={disabled} className={`${secondary} disabled:cursor-not-allowed`} onClick={backup.download}><Icon name="download" size={17} /> Download Device Backup</button>
+      <button ref={restoreButton} type="button" aria-busy={reading} disabled={disabled} className={`${secondary} disabled:cursor-not-allowed`} onClick={() => { if (!reading) picker.current?.click() }}>{reading ? 'Reading File…' : 'Restore from Backup'}</button>
+      <input ref={picker} type="file" hidden accept=".json,application/json" onChange={event => {
+        const selected = event.currentTarget.files?.[0]
+        event.currentTarget.value = ''
+        if (selected) void choose(selected)
+      }} />
+    </div>
+    {file && preview && <div className="space-y-2 rounded-xl border border-line bg-surface p-3">
+      <p className="text-sm font-bold wrap-break-word">{file.name}</p>
+      <p role="status" className="text-sm text-muted">{preview.incoming.length} to restore · {preview.skipped} with matching IDs skipped. Existing entries and their payment history stay unchanged.</p>
+      {preview.incoming.length > 0 && <p className="text-sm text-muted">{backup.account ? <>Saved on this device for <strong className="break-all text-ink">{backup.account.email}</strong> and queued for cloud backup. If the cloud copy is newer, sync pauses and asks you which copy to use.</> : 'Saved only in this browser. To back up restored entries to your cloud account, sign in and restore the file there.'}</p>}
+      <div className="flex flex-wrap gap-2">
+        {preview.incoming.length > 0 && <button type="button" disabled={disabled} className={`${primary} text-sm disabled:cursor-not-allowed`} onClick={() => {
+          const result = backup.restore(file.entries, backup.entries)
+          if ('error' in result) { setMessage({ text: result.error, error: true }); return }
+          setFile(null)
+          restoreButton.current?.focus()
+          setMessage({ text: `${result.added} ${result.added === 1 ? 'entry' : 'entries'} restored on this device. ${result.skipped ? `${result.skipped} already present and kept unchanged.` : ''}` })
+        }}>Restore {preview.incoming.length} {preview.incoming.length === 1 ? 'Entry' : 'Entries'}</button>}
+        <button type="button" className={secondary} onClick={() => { setFile(null); setMessage(null); restoreButton.current?.focus() }}>{preview.incoming.length ? 'Cancel' : 'Done'}</button>
+      </div>
+    </div>}
+    {message && <p role={message.error ? 'alert' : 'status'} className={`text-sm font-bold ${message.error ? 'text-danger' : 'text-forest'}`}>{message.text}</p>}
+  </section>
+}
+
 function BackupControls({ backup, dismiss }: { backup: ReturnType<typeof useLedgerBackup>; dismiss: () => void }) {
   const [create, setCreate] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -510,6 +568,8 @@ function BackupControls({ backup, dismiss }: { backup: ReturnType<typeof useLedg
     } finally { setBusy(false) }
   }
   return <div className="space-y-3">
+    <PortableBackup key={backup.account?.id ?? 'local'} backup={backup} disabled={busy || backup.phase === 'checking'} />
+    <h3 className="font-display font-extrabold">Cloud account</h3>
     {signedIn ? <>
       <p className="text-sm text-muted">Signed in as <strong className="break-all text-ink">{backup.account?.email}</strong>. The app keeps a copy here and backs it up when connected.</p>
       <div className="flex flex-wrap gap-2">
@@ -534,7 +594,6 @@ function BackupControls({ backup, dismiss }: { backup: ReturnType<typeof useLedg
       </form>
     </>}
     {error && <p role="alert" className="text-sm font-bold text-danger">{error}</p>}
-    <button type="button" className={secondary} onClick={backup.download}><Icon name="download" size={17} /> Download Device Backup</button>
   </div>
 }
 
@@ -681,7 +740,7 @@ export default function App() {
         </button>)}
       </nav>
       <div role="status" className={notice ? 'fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-30 mx-auto w-fit max-w-[calc(100%-2rem)] rounded-xl bg-action px-4 py-2.5 text-sm font-bold text-white shadow-lg' : 'sr-only'}>{notice}</div>
-      {showBackup && <Modal title="Cloud backup" onClose={() => setShowBackup(false)}><BackupControls backup={backup} dismiss={() => setShowBackup(false)} /></Modal>}
+      {showBackup && <Modal title="Backup and restore" onClose={() => setShowBackup(false)}><BackupControls backup={backup} dismiss={() => setShowBackup(false)} /></Modal>}
       {doc && <Modal title="Print or share" onClose={() => setDoc(null)}><div className="space-y-3"><DocumentActions doc={doc} /><DocumentView doc={doc} /></div></Modal>}
       {selected && modal?.type === 'pay' && <Modal title={isSale(selected) ? 'Record payment received' : 'Record payment'} onClose={() => setModal(null)}><PaymentForm entry={selected} save={payment => {
         setEntries(prev => prev.map(e => e.id === selected.id ? { ...e, payments: [...e.payments, payment] } : e))

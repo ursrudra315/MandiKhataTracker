@@ -12,6 +12,10 @@ export type CloudAccount = { id: string; email: string }
 export type LedgerSnapshot = { revision: number; changeId: string | null; entries: Entry[] }
 
 export const emptySnapshot = (): LedgerSnapshot => ({ revision: 0, changeId: null, entries: [] })
+const sampleIds = new Set(['demo-1', 'demo-2', 'demo-3', 'demo-4', 'demo-5'])
+export const withoutSamples = (entries: Entry[]) => entries.filter(entry => !sampleIds.has(entry.id))
+export const maxBackupFileBytes = 12 * 1024 * 1024
+export const maxLedgerEntries = 2500
 export const isChangeId = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9-]{36}$/i.test(value)
 const isDate = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value) &&
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString().startsWith(value)
@@ -23,7 +27,7 @@ const object = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
 
 export function parseEntries(input: unknown): Entry[] | null {
-  if (!Array.isArray(input) || input.length > 2500) return null
+  if (!Array.isArray(input) || input.length > maxLedgerEntries) return null
   const entries: Entry[] = []
   const ids = new Set<string>()
   for (const inputEntry of input) {
@@ -58,4 +62,25 @@ export function parseEntries(input: unknown): Entry[] | null {
     })
   }
   return entries
+}
+
+export function parseBackupFile(text: string): Entry[] | null {
+  try {
+    const file = object(JSON.parse(text.replace(/^\uFEFF/, '')))
+    if (file?.version !== 1) return null
+    const entries = parseEntries(file.entries)
+    return entries && withoutSamples(entries)
+  } catch {
+    return null
+  }
+}
+
+export function planBackupRestore(current: Entry[], backup: Entry[]) {
+  const seen = new Set(current.map(entry => entry.id))
+  const incoming = backup.filter(entry => {
+    if (seen.has(entry.id)) return false
+    seen.add(entry.id)
+    return true
+  })
+  return { incoming, skipped: backup.length - incoming.length }
 }

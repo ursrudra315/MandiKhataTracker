@@ -1,20 +1,19 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { emptySnapshot, type CloudAccount, type Entry, type LedgerSnapshot } from '@/lib/ledger-data'
+import { emptySnapshot, maxLedgerEntries, planBackupRestore, withoutSamples, type CloudAccount, type Entry, type LedgerSnapshot } from '@/lib/ledger-data'
 
 type LocalCopy = LedgerSnapshot & { dirty?: boolean }
 type Phase = 'checking' | 'local' | 'syncing' | 'synced' | 'pending' | 'expired' | 'conflict'
 const activeKey = 'mandi-active-account-v1'
 const guestKey = 'mandi-khata-v1'
 const cacheKey = (account: CloudAccount) => `mandi-backup-v1:${account.id}`
-const demoIds = new Set(['demo-1', 'demo-2', 'demo-3', 'demo-4', 'demo-5'])
 function read<T>(key: string): T | null {
   try { return JSON.parse(localStorage.getItem(key) ?? 'null') as T | null } catch { return null }
 }
 const localGuest = () => {
   const entries = read<Entry[]>(guestKey)
-  return { ...emptySnapshot(), entries: Array.isArray(entries) ? entries.filter(entry => !demoIds.has(entry.id)) : [] }
+  return { ...emptySnapshot(), entries: Array.isArray(entries) ? withoutSamples(entries) : [] }
 }
 function store(key: string, value: unknown) {
   localStorage.setItem(key, JSON.stringify(value))
@@ -42,15 +41,19 @@ export function useLedgerBackup() {
   const sessionGeneration = useRef(0)
   const timer = useRef<number | undefined>(undefined)
 
-  const saveLocal = useCallback((copy: LocalCopy) => {
-    local.current = copy
-    setView(copy.entries)
+  const saveLocal = useCallback((copy: LocalCopy, requireStorage = false) => {
     try {
       const owner = active.current
       if (owner) store(cacheKey(owner), copy)
       else store(guestKey, copy.entries)
       setStorageError(false)
-    } catch { setStorageError(true) }
+    } catch {
+      if (requireStorage) return false
+      setStorageError(true)
+    }
+    local.current = copy
+    setView(copy.entries)
+    return true
   }, [])
 
   const switchTo = useCallback((owner: CloudAccount | null) => {
@@ -134,14 +137,40 @@ export function useLedgerBackup() {
     }
   }, [switchTo, sync])
 
-  function setEntries(update: (prev: Entry[]) => Entry[]) {
+  function setEntries(update: (prev: Entry[]) => Entry[], requireStorage = false) {
     const previous = local.current
-    saveLocal({ ...previous, entries: update(previous.entries), dirty: !!active.current, changeId: crypto.randomUUID() })
+    if (!saveLocal({ ...previous, entries: update(previous.entries), dirty: !!active.current, changeId: crypto.randomUUID() }, requireStorage)) return false
     if (active.current) {
       if (!conflict.current) setPhase('pending')
       window.clearTimeout(timer.current)
       timer.current = window.setTimeout(() => void sync(), 700)
     }
+    return true
+  }
+
+  function restore(incoming: Entry[], reviewed: Entry[]) {
+    const current = local.current
+    const owner = active.current
+    const failure = { added: 0, skipped: 0 }
+    if (authBusy.current || (owner?.id ?? null) !== (account?.id ?? null) || current.entries !== reviewed) {
+      return { ...failure, error: 'The ledger changed. Review the updated preview before restoring.' }
+    }
+    const plan = planBackupRestore(current.entries, incoming)
+    if (plan.incoming.length && current.entries.length + plan.incoming.length > maxLedgerEntries) {
+      return { ...failure, error: `This restore would exceed ${maxLedgerEntries.toLocaleString()} entries. Your ledger is unchanged.` }
+    }
+    try {
+      const stored = localStorage.getItem(owner ? cacheKey(owner) : guestKey)
+      if (stored !== JSON.stringify(owner ? current : current.entries)) {
+        return { ...failure, error: 'The saved device copy has changed or is unavailable. Reopen the app and review the backup again before restoring.' }
+      }
+    } catch {
+      return { ...failure, error: 'Browser storage is unavailable. Your ledger is unchanged.' }
+    }
+    if (plan.incoming.length && !setEntries(previous => [...plan.incoming, ...previous], true)) {
+      return { added: 0, skipped: plan.skipped, error: 'Could not save the file to this device. Your ledger is unchanged. Check available browser storage and try again.' }
+    }
+    return { added: plan.incoming.length, skipped: plan.skipped }
   }
 
   async function authenticate(action: 'login' | 'signup' | 'logout', email?: string, password?: string) {
@@ -163,10 +192,11 @@ export function useLedgerBackup() {
   }
 
   function download() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, entries: local.current.entries }, null, 2)], { type: 'application/json' }))
+    const exportedAt = new Date().toISOString()
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, exportedAt, entries: local.current.entries }, null, 2)], { type: 'application/json' }))
     const link = document.createElement('a')
     link.href = url
-    link.download = `mandi-khata-backup-${new Date().toISOString().slice(0, 10)}.json`
+    link.download = `mandi-khata-backup-${exportedAt.slice(0, 19).replaceAll(':', '-')}.json`
     link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
@@ -188,5 +218,5 @@ export function useLedgerBackup() {
     void sync()
   }
 
-  return { entries, setEntries, account, phase, storageError, cloudError, authenticate, download, sync, resolve }
+  return { entries, setEntries, account, phase, storageError, cloudError, authenticate, download, restore, sync, resolve }
 }
