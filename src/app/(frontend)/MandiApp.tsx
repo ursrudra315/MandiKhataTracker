@@ -375,11 +375,11 @@ function balanceReminder({ group: [{ name, village }], purchases, paid, pending 
     : `*Mandi Khata · Supplier Balance*\nHello ${name}, the balance we owe you for purchases in ${village} is *${money(pending)}*.\nTotal purchases: ${money(purchases)}\nAlready paid: ${money(paid)}\nThank you.`)
 }
 
-function registerDocument(entries: Entry[], sale: boolean): KhataDocument {
+function registerDocument(entries: Entry[], sale: boolean, periodLabel?: string): KhataDocument {
   const sum = totals(entries)
   return {
     title: sale ? 'Sales register' : 'Purchase register',
-    subtitle: `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} · ${displayDate(dateKey())}`,
+    subtitle: `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} · ${periodLabel ?? displayDate(dateKey())}`,
     sections: [{ title: 'Totals for this list', rows: [
       [sale ? 'Total sales' : 'Total purchases', money(sum.purchases)],
       [sale ? 'Amount received' : 'Amount paid', money(sum.paid)],
@@ -489,10 +489,54 @@ function Summary({ entries, openDocument }: { entries: Entry[]; openDocument: (d
   </>
 }
 
-const filters = ['All', 'Kissan', 'Vyapari', 'Pending/Partial', 'Paid', 'Today'] as const
+const filters = ['All', 'Kissan', 'Vyapari', 'Pending/Partial', 'Paid'] as const
 type Filter = typeof filters[number]
 const navigation = [{ name: 'Ledger', icon: 'ledger' }, { name: 'New Entry', icon: 'plus' }, { name: 'Khata', icon: 'wallet' }, { name: 'Summary', icon: 'chart' }] as const
 const registers = [{ tab: 'Ledger', name: 'Purchases', icon: 'ledger' }, { tab: 'Sales', name: 'Sales', icon: 'briefcase' }, { tab: 'Debit / Credit', name: 'Debit / Credit', icon: 'wallet' }] as const
+type LedgerPeriod = { kind: 'all' | 'today' } | { kind: 'day' | 'month'; value: string }
+const periodOptions = [
+  { kind: 'all', label: 'All dates' }, { kind: 'today', label: 'Today' },
+  { kind: 'day', label: 'By day' }, { kind: 'month', label: 'By month' },
+] as const
+const months = Array.from({ length: 12 }, (_, i) => {
+  const value = String(i + 1).padStart(2, '0')
+  return { value, label: displayDate(`2000-${value}-01`, { month: 'long' }) }
+})
+
+function inPeriod(date: string, period: LedgerPeriod, today: string) {
+  switch (period.kind) {
+    case 'all': return true
+    case 'today': return date === today
+    case 'day': return date === period.value
+    case 'month': return date.slice(0, 7) === period.value
+  }
+}
+
+function PeriodFilter({ period, today, entries, onChange }: { period: LedgerPeriod; today: string; entries: Entry[]; onChange: (value: LedgerPeriod) => void }) {
+  const year = period.kind === 'month' ? period.value.slice(0, 4) : today.slice(0, 4)
+  const years = [...new Set([year, today.slice(0, 4), ...entries.map(entry => entry.date.slice(0, 4))])].sort((a, b) => b.localeCompare(a))
+  function select(kind: LedgerPeriod['kind']) {
+    if (kind === period.kind) return
+    if (kind === 'month') onChange({ kind, value: (period.kind === 'day' ? period.value : today).slice(0, 7) })
+    else if (kind === 'day') onChange({ kind, value: period.kind === 'month' && period.value !== today.slice(0, 7) ? `${period.value}-01` : today })
+    else onChange({ kind })
+  }
+  return <fieldset className={`${card} mb-3 min-w-0 space-y-3 p-3 print:hidden`} aria-label="Filter by entry date">
+    <div className="flex items-center gap-2 text-sm font-extrabold text-forest"><Icon name="calendar" size={18} /> Filter by entry date</div>
+    <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-paper p-1 min-[400px]:grid-cols-4">
+      {periodOptions.map(({ kind, label }) => <button key={kind} type="button" aria-pressed={period.kind === kind} onClick={() => select(kind)} className={`min-h-11 rounded-lg px-2 text-sm font-bold ${period.kind === kind ? 'bg-action text-white' : 'text-forest hover:bg-mist'}`}>{label}</button>)}
+    </div>
+    {period.kind === 'day' && <Input label="Entry date" type="date" value={period.value} onChange={value => onChange(value ? { kind: 'day', value } : { kind: 'all' })} />}
+    {period.kind === 'month' && <div className="grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-2">
+      <label className="min-w-0 text-sm font-bold">Month<select className={`${field} mt-1.5`} value={period.value.slice(5)} onChange={event => onChange({ kind: 'month', value: `${year}-${event.target.value}` })}>
+        {months.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+      </select></label>
+      <label className="min-w-0 text-sm font-bold">Year<select className={`${field} mt-1.5`} value={year} onChange={event => onChange({ kind: 'month', value: `${event.target.value}-${period.value.slice(5)}` })}>
+        {years.map(value => <option key={value} value={value}>{value}</option>)}
+      </select></label>
+    </div>}
+  </fieldset>
+}
 
 function PortableBackup({ backup, disabled }: { backup: ReturnType<typeof useLedgerBackup>; disabled: boolean }) {
   const picker = useRef<HTMLInputElement>(null)
@@ -605,6 +649,7 @@ export default function App() {
   const [themeReady, setThemeReady] = useState(false)
   const [tab, setTab] = useState<Tab>('Ledger')
   const [filter, setFilter] = useState<Filter>('All')
+  const [period, setPeriod] = useState<LedgerPeriod>({ kind: 'all' })
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState('')
   const [editingId, setEditingId] = useState('')
@@ -624,6 +669,7 @@ export default function App() {
   }, [darkMode, themeReady])
   useEffect(() => {
     setTab('Ledger')
+    setPeriod({ kind: 'all' })
     setEditingId('')
     setExpanded('')
     setDraft(blank())
@@ -640,13 +686,17 @@ export default function App() {
   const selected = entries.find(e => e.id === modal?.id)
   const salesView = tab === 'Sales'
   const registerEntries = entries.filter(e => isSale(e) === salesView)
-  const overview = totals(registerEntries)
   const today = dateKey()
+  const periodLabel = period.kind === 'day' ? displayDate(period.value)
+    : period.kind === 'month' ? displayDate(`${period.value}-01`, { month: 'long', year: 'numeric' })
+    : period.kind === 'today' ? `Today · ${displayDate(today)}` : undefined
   const matching = registerEntries.filter(e => {
+    if (!inPeriod(e.date, period, today)) return false
     const status = amounts(e).status
-    const match = filter === 'All' || filter === e.party || (filter === 'Today' && e.date === today) || (filter === 'Paid' && status === 'Paid') || (filter === 'Pending/Partial' && status !== 'Paid')
+    const match = filter === 'All' || filter === e.party || (filter === 'Paid' && status === 'Paid') || (filter === 'Pending/Partial' && status !== 'Paid')
     return match && `${e.name} ${e.village} ${e.goods ?? ''}`.toLowerCase().includes(query.trim().toLowerCase())
   }).sort((a, b) => b.date.localeCompare(a.date))
+  const overview = totals(matching)
 
   function go(next: Tab) {
     if (next === tab) return
@@ -675,6 +725,9 @@ export default function App() {
     setEditingId('')
     setQuery('')
     setFilter('All')
+    if (!inPeriod(entry.date, period, today)) {
+      setPeriod(period.kind === 'month' ? { kind: 'month', value: entry.date.slice(0, 7) } : { kind: 'day', value: entry.date })
+    }
     setExpanded(entry.id)
     setNotice(current ? 'Entry updated.' : isSale(entry) ? 'Sale saved to the register.' : 'Purchase saved to the ledger.')
     go(isSale(entry) ? 'Sales' : 'Ledger')
@@ -710,24 +763,26 @@ export default function App() {
         </div>}
         {(tab === 'Ledger' || salesView) && <>
           <SectionTitle eyebrow={salesView ? 'Sales register' : 'Purchase register'} title={salesView ? 'Sales ledger' : 'Purchase ledger'} description={salesView ? 'Record who bought your goods and track what they still owe.' : 'Keep every mandi purchase and payment in order.'} />
+          <PeriodFilter period={period} today={today} entries={entries} onChange={setPeriod} />
           <section aria-label="Ledger totals" className="relative isolate overflow-hidden rounded-[20px] border border-[#244d37] bg-[#163d2a] px-4 py-4 text-white shadow-[0_5px_14px_#1b462b20] sm:px-5">
             <GrainArt />
             <div className="relative">
               <p className="flex items-center gap-2 text-xs font-extrabold tracking-[.15em] text-[#dce9c9] uppercase"><span className="grid size-6 place-items-center rounded-full bg-[#315440]"><Icon name="wallet" size={14} /></span> {salesView ? 'Total due from buyers' : 'Total due to suppliers'}</p>
               <p className="mt-1.5 font-display text-[clamp(2rem,8vw,2.6rem)] leading-none font-bold tracking-[-.05em] break-words tabular-nums">{money(overview.pending)}</p>
+              <p className="mt-2 text-sm font-semibold text-[#dce9c9]">{periodLabel ?? 'All dates'}{filter !== 'All' || query.trim() ? ' · Matching entries' : ''}</p>
               <dl className="mt-3.5 flex w-fit max-w-full flex-wrap gap-x-5 gap-y-2 border-t border-[#6a886d] pt-2.5 sm:gap-x-7"><div><dt className="text-sm text-[#dce9c9]">{salesView ? 'Total sales' : 'Total purchases'}</dt><dd className="font-bold tabular-nums">{money(overview.purchases)}</dd></div><div><dt className="text-sm text-[#dce9c9]">{salesView ? 'Total received' : 'Total paid'}</dt><dd className="font-bold tabular-nums">{money(overview.paid)}</dd></div></dl>
             </div>
           </section>
           <div className="mt-3 flex flex-wrap gap-2 print:hidden">
             {salesView && <button type="button" className={`${primary} text-sm`} onClick={() => go('New Entry')}><Icon name="plus" size={17} /> New Sale</button>}
-            <button type="button" className={secondary} onClick={() => setDoc(registerDocument(matching, salesView))}><Icon name="print" size={17} /> Print / Share List</button>
+            <button type="button" className={secondary} onClick={() => setDoc(registerDocument(matching, salesView, periodLabel))}><Icon name="print" size={17} /> Print / Share List</button>
           </div>
           <div className="sticky top-0 z-10 -mx-1.5 bg-paper/98 px-1.5 pt-4 pb-2 print:hidden">
             <div className="flex min-h-11 items-center gap-2.5 rounded-xl border border-line bg-surface px-3 text-muted focus-within:border-forest"><Icon name="search" size={19} /><input type="search" aria-label="Search by name, village, or goods" placeholder="Search name, village, or goods..." value={query} onChange={e => setQuery(e.target.value)} className="min-h-11 w-full min-w-0 bg-transparent text-base text-ink placeholder:text-muted" /></div>
             <div aria-label="Filter ledger" role="group" className="mt-2 flex flex-wrap gap-x-1.5">{filters.filter(f => !salesView || (f !== 'Vyapari' && f !== 'Kissan')).map(f => <button type="button" key={f} aria-pressed={filter === f} onClick={() => setFilter(f)} className="min-h-11 rounded-full text-sm font-bold"><span className={`block rounded-full border px-2.5 py-1.5 sm:px-3 ${filter === f ? 'border-action bg-action text-white' : 'border-line bg-surface text-muted hover:bg-mist'}`}>{f}</span></button>)}</div>
           </div>
-          <div className="mt-1 mb-2.5 flex flex-wrap items-center justify-between gap-1"><h2 className="font-display text-xl font-extrabold tracking-tight">{filter === 'All' && !query.trim() ? 'Recent entries' : 'Ledger entries'}</h2><span className="rounded-full bg-mist px-2.5 py-1 text-xs font-extrabold text-forest">{matching.length} {matching.length === 1 ? 'entry' : 'entries'}</span></div>
-          <div className="space-y-2.5">{matching.length === 0 ? <Empty text={registerEntries.length ? 'No entries match your search or filters.' : salesView ? 'No sales yet. Add a sale to start tracking buyers and amounts due.' : 'No purchases yet. Add a new entry to get started.'} /> : matching.map(entry => <LedgerCard key={entry.id} entry={entry} expanded={expanded === entry.id} toggle={() => setExpanded(expanded === entry.id ? '' : entry.id)} edit={() => edit(entry)} remove={() => setModal({ type: 'delete', id: entry.id })} payment={() => setModal({ type: 'pay', id: entry.id })} openReceipt={() => setDoc(receipt(entry))} />)}</div>
+          <div className="mt-1 mb-2.5 flex flex-wrap items-center justify-between gap-1"><h2 className="font-display text-xl font-extrabold tracking-tight">{period.kind === 'all' && filter === 'All' && !query.trim() ? 'Recent entries' : 'Ledger entries'}</h2><span role="status" className="rounded-full bg-mist px-2.5 py-1 text-xs font-extrabold text-forest">{matching.length} {matching.length === 1 ? 'entry' : 'entries'}</span></div>
+          <div className="space-y-2.5">{matching.length === 0 ? <Empty text={filter !== 'All' || query.trim() ? 'No entries match your search or filters.' : periodLabel ? `No ${salesView ? 'sales' : 'purchases'} for this period. Choose another date or select All dates.` : salesView ? 'No sales yet. Add a sale to start tracking buyers and amounts due.' : 'No purchases yet. Add a new entry to get started.'} /> : matching.map(entry => <LedgerCard key={entry.id} entry={entry} expanded={expanded === entry.id} toggle={() => setExpanded(expanded === entry.id ? '' : entry.id)} edit={() => edit(entry)} remove={() => setModal({ type: 'delete', id: entry.id })} payment={() => setModal({ type: 'pay', id: entry.id })} openReceipt={() => setDoc(receipt(entry))} />)}</div>
         </>}
         {tab === 'New Entry' && <EntryForm key={editingId || 'new'} draft={draft} update={patch => setDraft(prev => ({ ...prev, ...patch }))} entries={entries} editing={current} onSave={save} cancel={() => go(isSale(draft) ? 'Sales' : 'Ledger')} />}
         {tab === 'Debit / Credit' && <DebitCredit entries={entries} openDocument={setDoc} />}
