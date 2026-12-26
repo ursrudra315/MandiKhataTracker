@@ -569,7 +569,7 @@ function PortableBackup({ backup, disabled }: { backup: ReturnType<typeof useLed
       <p className="mt-1 text-sm text-muted">Download the JSON file and save it in Google Drive or another folder you control. On another phone, download it from Drive and choose it here. No Google sign-in is needed in Mandi Khata.</p>
     </div>
     <div className="flex flex-wrap gap-2">
-      <button type="button" disabled={disabled} className={`${secondary} disabled:cursor-not-allowed`} onClick={backup.download}><Icon name="download" size={17} /> Download Device Backup</button>
+      <button type="button" disabled={disabled} className={`${secondary} disabled:cursor-not-allowed`} onClick={backup.download}><Icon name="download" size={17} /> {backup.recoveryAvailable ? 'Download Unreadable Copy' : 'Download Device Backup'}</button>
       <button ref={restoreButton} type="button" aria-busy={reading} disabled={disabled} className={`${secondary} disabled:cursor-not-allowed`} onClick={() => { if (!reading) picker.current?.click() }}>{reading ? 'Reading File…' : 'Restore from Backup'}</button>
       <input ref={picker} type="file" hidden accept=".json,application/json" onChange={event => {
         const selected = event.currentTarget.files?.[0]
@@ -582,8 +582,8 @@ function PortableBackup({ backup, disabled }: { backup: ReturnType<typeof useLed
       <p role="status" className="text-sm text-muted">{preview.incoming.length} to restore · {preview.skipped} with matching IDs skipped. Existing entries and their payment history stay unchanged.</p>
       {preview.incoming.length > 0 && <p className="text-sm text-muted">{backup.account ? <>Saved on this device for <strong className="break-all text-ink">{backup.account.email}</strong> and queued for cloud backup. If the cloud copy is newer, sync pauses and asks you which copy to use.</> : 'Saved only in this browser. To back up restored entries to your cloud account, sign in and restore the file there.'}</p>}
       <div className="flex flex-wrap gap-2">
-        {preview.incoming.length > 0 && <button type="button" disabled={disabled} className={`${primary} text-sm disabled:cursor-not-allowed`} onClick={() => {
-          const result = backup.restore(file.entries, backup.entries)
+        {preview.incoming.length > 0 && <button type="button" disabled={disabled} className={`${primary} text-sm disabled:cursor-not-allowed`} onClick={async () => {
+          const result = await backup.restore(file.entries, backup.entries)
           if ('error' in result) { setMessage({ text: result.error, error: true }); return }
           setFile(null)
           restoreButton.current?.focus()
@@ -716,12 +716,12 @@ export default function App() {
     setTab('New Entry')
     window.scrollTo(0, 0)
   }
-  function save(value: number, weights: Pick<Entry, 'gross' | 'net'>) {
+  async function save(value: number, weights: Pick<Entry, 'gross' | 'net'>) {
     const { status: _status, mode, paid: _paid, ...data } = draft
     const first = current?.payments.find(p => p.initial)
     const payments = [...(value > 0 ? [{ id: first?.id ?? crypto.randomUUID(), date: first?.date ?? draft.date, mode, amount: value, initial: true }] : []), ...(current?.payments.filter(p => !p.initial) ?? [])]
     const entry = { ...data, ...weights, name: draft.name.trim(), village: draft.village.trim(), goods: draft.goods?.trim(), payments, id: current?.id ?? crypto.randomUUID() }
-    setEntries(prev => current ? prev.map(e => e.id === current.id ? entry : e) : [entry, ...prev])
+    if (!await setEntries(prev => current ? prev.map(e => e.id === current.id ? entry : e) : [entry, ...prev])) return
     setEditingId('')
     setQuery('')
     setFilter('All')
@@ -750,12 +750,12 @@ export default function App() {
       </nav>
       <div className="flex items-center justify-between gap-2 border-b border-line bg-chrome px-4 py-1.5 text-sm sm:px-6 print:hidden">
         <p role="status" className="flex items-center gap-2 text-muted"><span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${backup.phase === 'synced' ? 'bg-forest' : 'bg-warning-text'}`} />
-          {({ checking: 'Checking cloud backup…', local: 'On this device only', syncing: 'Backing up to the cloud…', synced: 'Backed up to cloud', pending: storageError ? 'Cloud backup pending' : 'Saved here · Cloud backup pending', expired: 'Sign in again to sync', conflict: 'Device and cloud copies differ' })[backup.phase]}
+          {storageError ? 'Device storage needs attention' : ({ checking: 'Checking cloud backup…', local: 'On this device only', syncing: 'Backing up to the cloud…', synced: 'Backed up to cloud', pending: 'Saved here · Cloud backup pending', expired: 'Sign in again to sync', conflict: 'Device and cloud copies differ' })[backup.phase]}
         </p>
         <button type="button" onClick={() => setShowBackup(true)} className="flex min-h-11 shrink-0 items-center rounded-lg px-2 font-bold text-forest">{backup.phase === 'local' || backup.phase === 'expired' ? 'Sign In' : 'Manage'}</button>
       </div>
       <main className="px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 sm:pt-7">
-        {storageError && <p role="alert" className="mb-4 text-sm font-bold text-danger">Local storage is unavailable. Changes will not survive a reload.</p>}
+        {storageError && <p role="alert" className="mb-4 text-sm font-bold text-danger">{storageError}</p>}
         {backup.cloudError && backup.account && <p className="mb-4 text-sm text-muted">{backup.cloudError}</p>}
         {backup.phase === 'conflict' && <div className={`${card} mb-4 space-y-2 p-3 print:hidden`}>
           <p className="text-sm text-muted">Another device changed the cloud ledger. Neither copy was overwritten.</p>
@@ -797,12 +797,12 @@ export default function App() {
       <div role="status" className={notice ? 'fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-30 mx-auto w-fit max-w-[calc(100%-2rem)] rounded-xl bg-action px-4 py-2.5 text-sm font-bold text-white shadow-lg' : 'sr-only'}>{notice}</div>
       {showBackup && <Modal title="Backup and restore" onClose={() => setShowBackup(false)}><BackupControls backup={backup} dismiss={() => setShowBackup(false)} /></Modal>}
       {doc && <Modal title="Print or share" onClose={() => setDoc(null)}><div className="space-y-3"><DocumentActions doc={doc} /><DocumentView doc={doc} /></div></Modal>}
-      {selected && modal?.type === 'pay' && <Modal title={isSale(selected) ? 'Record payment received' : 'Record payment'} onClose={() => setModal(null)}><PaymentForm entry={selected} save={payment => {
-        setEntries(prev => prev.map(e => e.id === selected.id ? { ...e, payments: [...e.payments, payment] } : e))
+      {selected && modal?.type === 'pay' && <Modal title={isSale(selected) ? 'Record payment received' : 'Record payment'} onClose={() => setModal(null)}><PaymentForm entry={selected} save={async payment => {
+        if (!await setEntries(prev => prev.map(e => e.id === selected.id ? { ...e, payments: [...e.payments, payment] } : e))) return
         setModal(null)
         setNotice(isSale(selected) ? 'Collection recorded.' : 'Payment recorded.')
       }} /></Modal>}
-      {selected && modal?.type === 'delete' && <Modal title="Delete entry?" onClose={() => setModal(null)}><p className="text-sm text-muted">The {isSale(selected) ? 'sale' : 'purchase'} for <strong>{selected.name}</strong> and its payment history will be deleted from this browser.</p><div className="mt-4 flex justify-end gap-2"><button className={secondary} type="button" onClick={() => setModal(null)}>Cancel</button><button className="inline-flex min-h-11 items-center justify-center rounded-xl bg-danger-action px-4 py-2 font-bold text-white hover:bg-[#812624]" type="button" onClick={() => { setEntries(prev => prev.filter(e => e.id !== selected.id)); setModal(null); setNotice('Entry deleted.') }}>Delete Entry</button></div></Modal>}
+      {selected && modal?.type === 'delete' && <Modal title="Delete entry?" onClose={() => setModal(null)}><p className="text-sm text-muted">The {isSale(selected) ? 'sale' : 'purchase'} for <strong>{selected.name}</strong> and its payment history will be deleted from this browser.</p><div className="mt-4 flex justify-end gap-2"><button className={secondary} type="button" onClick={() => setModal(null)}>Cancel</button><button className="inline-flex min-h-11 items-center justify-center rounded-xl bg-danger-action px-4 py-2 font-bold text-white hover:bg-[#812624]" type="button" onClick={async () => { if (!await setEntries(prev => prev.filter(e => e.id !== selected.id))) return; setModal(null); setNotice('Entry deleted.') }}>Delete Entry</button></div></Modal>}
     </div>
   </div>{doc && <div className="hidden print:block"><DocumentView doc={doc} /></div>}</>
 }

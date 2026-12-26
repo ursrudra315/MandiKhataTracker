@@ -316,7 +316,8 @@ const cacheKey = owner => `mandi-backup-v1:${owner.id}`
 
 // Run the actual hook logic with deterministic React slots and in-memory browser
 // APIs. Nothing here opens the app, reads user storage, or starts a real request.
-function ledgerDevice(initial = new Map()) {
+const lockQueues = new WeakMap()
+function ledgerDevice(initial = new Map(), { lockSupport = true } = {}) {
   const slots = []
   const effects = []
   const downloads = []
@@ -324,10 +325,12 @@ function ledgerDevice(initial = new Map()) {
   let view
   let network = async () => Response.json({}, { status: 401 })
   let quota = false
+  let ignoreWrites = false
   const localStorage = {
     getItem: key => initial.get(key) ?? null,
     setItem(key, value) {
       if (quota) throw new DOMException('dummy quota exceeded', 'QuotaExceededError')
+      if (ignoreWrites) return
       initial.set(key, value)
     },
     removeItem: key => initial.delete(key),
@@ -349,6 +352,13 @@ function ledgerDevice(initial = new Map()) {
     },
   }, '', {
     localStorage,
+    navigator: { locks: lockSupport ? {
+      request(_name, work) {
+        const next = (lockQueues.get(initial) ?? Promise.resolve()).then(work)
+        lockQueues.set(initial, next.catch(() => {}))
+        return next
+      },
+    } : undefined },
     fetch: (...args) => network(...args),
     window: { setTimeout() {}, clearTimeout() {}, setInterval() {}, clearInterval() {}, addEventListener() {}, removeEventListener() {} },
     URL: { createObjectURL(blob) { downloads.push(blob); return 'blob:fixture' }, revokeObjectURL() {} },
@@ -370,6 +380,7 @@ function ledgerDevice(initial = new Map()) {
       return render()
     },
     setQuota(value) { quota = value },
+    ignoreWrites() { ignoreWrites = true },
     setNetwork(handler) { network = handler },
   }
 }
@@ -386,7 +397,7 @@ test('mocked export creates a JSON file blob and restore retains previously stor
   const stored = new Map([[guestKey, JSON.stringify([prior])]])
   const target = ledgerDevice(stored)
   const targetView = await target.start()
-  assert.deepEqual(targetView.restore([...decoded, { ...prior, payments: [] }], targetView.entries), { added: 1, skipped: 1 })
+  assert.deepEqual(await targetView.restore([...decoded, { ...prior, payments: [] }], targetView.entries), { added: 1, skipped: 1 })
   assert.deepEqual(JSON.parse(stored.get(guestKey)), [saved, prior])
 })
 
@@ -398,13 +409,13 @@ test('mocked restore fails without changes on quota errors and detects a changed
   const view = await device.start()
   const incoming = [entry({ id: 'incoming' })]
   device.setQuota(true)
-  assert.match(view.restore(incoming, view.entries).error, /Could not save/)
+  assert.match((await view.restore(incoming, view.entries)).error, /Could not save/)
   assert.deepEqual(device.render().entries, [current])
   assert.equal(stored.get(guestKey), original)
   const otherTab = JSON.stringify([entry({ id: 'other-tab' }), current])
   stored.set(guestKey, otherTab)
   device.setQuota(false)
-  assert.match(view.restore(incoming, view.entries).error, /saved device copy has changed/)
+  assert.match((await view.restore(incoming, view.entries)).error, /saved device copy has changed/)
   assert.equal(stored.get(guestKey), otherTab)
 })
 
@@ -498,44 +509,86 @@ test('app action callbacks create, record payment, edit without losing history, 
   find(node => node.type === 'button' && node.props.children?.includes?.('New Entry')).onClick()
   const { id: _id, payments: _payments, ...draft } = entry()
   component('EntryForm').update(draft)
-  component('EntryForm').onSave(0, { gross: '200', net: '190' })
+  await component('EntryForm').onSave(0, { gross: '200', net: '190' })
   assert.deepEqual(totals(device.render().entries), { purchases: 1857, paid: 0, pending: 1857, net: 190 })
   component('LedgerCard').payment()
-  component('PaymentForm').save(payment(250))
+  await component('PaymentForm').save(payment(250))
   component('LedgerCard').edit()
   component('EntryForm').update({ rate: '11' })
-  component('EntryForm').onSave(0, { gross: '200', net: '190' })
+  await component('EntryForm').onSave(0, { gross: '200', net: '190' })
   const [edited] = device.render().entries
   assert.deepEqual(edited.payments, [payment(250)])
   assert.equal(amounts(edited).due, 1793.2)
   component('LedgerCard').remove()
-  find(node => node.type === 'button' && node.props.children === 'Delete Entry').onClick()
+  await find(node => node.type === 'button' && node.props.children === 'Delete Entry').onClick()
   assert.deepEqual(device.render().entries, [])
 })
 
-// Known gaps, deliberately not fixed in the live path until device backups are
-// confirmed. These executable TODOs use disposable data to record acceptance criteria.
-test('startup should preserve the exact raw corrupt value', { todo: 'requires verified device backups before live storage changes' }, async () => {
-  const damaged = '{"dummy-record":'
-  const stored = new Map([[guestKey, damaged]])
-  await ledgerDevice(stored).start()
-  assert.equal(stored.get(guestKey), damaged)
+test('startup preserves invalid JSON and invalid shapes in place and exports exact original text', async () => {
+  for (const damaged of ['{"dummy-record":', '[{"id":"incomplete"}]', 'null', '']) {
+    const stored = new Map([[guestKey, damaged]])
+    const device = ledgerDevice(stored)
+    const view = await device.start()
+    assert.match(view.storageError, /not be read/)
+    assert.equal(view.recoveryAvailable, true)
+    assert.equal(await view.setEntries(() => [entry()]), false)
+    view.download()
+    assert.equal(await device.downloads[0].text(), damaged)
+    assert.equal(stored.get(guestKey), damaged)
+  }
 })
 
-test('ordinary edits should not report persisted success on quota failure', { todo: 'requires guarded local writes and coordinated UI handling' }, async () => {
+test('ordinary edits do not report persisted success on quota failure', async () => {
   const stored = new Map([[guestKey, JSON.stringify([entry()])]])
   const device = ledgerDevice(stored)
   const view = await device.start()
   device.setQuota(true)
-  assert.equal(view.setEntries(() => []), false)
+  assert.equal(await view.setEntries(() => []), false)
+  assert.deepEqual(device.render().entries, [entry()])
+  assert.deepEqual(JSON.parse(stored.get(guestKey)), [entry()])
 })
 
-test('an ordinary edit from a stale tab should leave the newer copy alone', { todo: 'requires cross-tab write coordination' }, async () => {
+test('simultaneous tab writes serialize and the stale tab cannot overwrite the winner', async () => {
   const stored = new Map([[guestKey, JSON.stringify([entry()])]])
   const first = await ledgerDevice(stored).start()
   const stale = await ledgerDevice(stored).start()
-  first.setEntries(records => [entry({ id: 'first-tab' }), ...records])
-  const newest = stored.get(guestKey)
-  stale.setEntries(records => [entry({ id: 'stale-tab' }), ...records])
-  assert.equal(stored.get(guestKey), newest)
+  const results = await Promise.all([
+    first.setEntries(records => [entry({ id: 'first-tab' }), ...records]),
+    stale.setEntries(records => [entry({ id: 'stale-tab' }), ...records]),
+  ])
+  assert.deepEqual(results, [true, false])
+  assert.deepEqual(JSON.parse(stored.get(guestKey)), [entry({ id: 'first-tab' }), entry()])
+})
+
+test('missing Web Locks and unconfirmed writes fail closed without changing the displayed ledger', async () => {
+  const raw = JSON.stringify([entry()])
+  const stored = new Map([[guestKey, raw]])
+  for (const lockSupport of [false, true]) {
+    const device = ledgerDevice(stored, { lockSupport })
+    device.ignoreWrites()
+    assert.equal(await (await device.start()).setEntries(() => []), false)
+    assert.deepEqual(device.render().entries, [entry()])
+    assert.equal(stored.get(guestKey), raw)
+  }
+})
+
+test('startup does not normalize a valid legacy copy or rewrite samples and unknown fields on disk', async () => {
+  const saved = entry({ name: 'A'.repeat(241), net: '123.456789123', futureField: { keep: true }, payments: [payment(35)] })
+  const raw = JSON.stringify([saved, entry({ id: 'demo-1' })], null, 2)
+  const stored = new Map([[guestKey, raw]])
+  const view = await ledgerDevice(stored).start()
+  assert.deepEqual(view.entries, [saved])
+  assert.equal(stored.get(guestKey), raw)
+})
+
+test('an older cloud response does not replace a newer device ledger', async () => {
+  const owner = dummyOwner(1)
+  const raw = JSON.stringify({ revision: 4, changeId: dummyChange(3), entries: [entry()] })
+  const stored = new Map([[accountKey, JSON.stringify(owner)], [cacheKey(owner), raw]])
+  const device = ledgerDevice(stored)
+  device.setNetwork(async () => Response.json({ account: owner, snapshot: ledger.emptySnapshot() }))
+  const view = await device.start()
+  assert.match(view.cloudError, /older revision/)
+  assert.deepEqual(view.entries, [entry()])
+  assert.equal(stored.get(cacheKey(owner)), raw)
 })
