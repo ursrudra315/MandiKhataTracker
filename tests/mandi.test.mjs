@@ -12,7 +12,7 @@ import * as sessionRequest from '../src/lib/session-request.ts'
 const appPath = '../src/app/(frontend)/'
 
 // Expose private helpers only in the test process. Production math and exports stay untouched.
-function loadSource(relative, dependencies = {}, expose = '') {
+function loadSource(relative, dependencies = {}, expose = '', globals = {}) {
   const url = new URL(relative, import.meta.url)
   const require = createRequire(url)
   const module = { exports: {} }
@@ -20,8 +20,9 @@ function loadSource(relative, dependencies = {}, expose = '') {
     fileName: url.pathname,
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
   })
-  runInThisContext(`(function(module,exports,require){${outputText}\n})`, { filename: url.pathname })(
+  runInThisContext(`(function(${['module', 'exports', 'require', ...Object.keys(globals)].join(',')}){${outputText}\n})`, { filename: url.pathname })(
     module, module.exports, id => Object.hasOwn(dependencies, id) ? dependencies[id] : require(id),
+    ...Object.values(globals),
   )
   return module.exports
 }
@@ -167,6 +168,7 @@ test('backup reads fail closed for anonymous users and request only the authenti
   const { GET } = loadSource(`${appPath}api/mandi-backup/route.ts`, {
     '@/lib/app-auth': { ...auth, appAuth: { currentUser: async () => user } },
     '@/lib/ledger-data': ledger,
+    '@/lib/session-request': sessionRequest,
     '@/payload.config': {},
     payload: { getPayload: async () => ({ find: async options => { filters.push(options); return { docs: [] } } }) },
   })
@@ -180,4 +182,360 @@ test('backup reads fail closed for anonymous users and request only the authenti
     assert.equal(filters.at(-1).overrideAccess, false)
     assert.equal(filters.at(-1).user, user)
   }
+})
+
+test('session origin checks current, configured preview and published origin fixtures', () => {
+  const check = (headers, preview) => sessionRequest.isSessionOrigin(new Request('http://localhost:3000/api/mandi-session', { headers }), preview)
+  assert.equal(check({}), false)
+  assert.equal(check({ origin: 'null' }), false)
+  assert.equal(check({ origin: 'http://localhost:3000' }), true)
+  assert.equal(check({ origin: 'https://preview.example' }, 'https://preview.example/embed'), true)
+  assert.equal(check({ origin: 'https://other.example' }, 'https://preview.example/embed'), false)
+  assert.equal(check({ origin: 'https://ledger.example', host: 'ledger.example', 'sec-fetch-site': 'same-origin' }), true)
+  assert.equal(check({ origin: 'https://ledger.example', host: 'ledger.example' }), false)
+  assert.equal(check({ origin: 'https://ledger.example', 'x-forwarded-host': 'ledger.example', 'sec-fetch-site': 'same-origin' }), false)
+})
+
+test('bounded JSON reader counts streamed UTF-8 bytes independently of decoded characters', async () => {
+  const bytes = new TextEncoder().encode('{"note":"₹"}')
+  const split = n => new Request('https://ledger.example', {
+    method: 'PUT', duplex: 'half',
+    body: new ReadableStream({ start(stream) { stream.enqueue(bytes.slice(0, n)); stream.enqueue(bytes.slice(n)); stream.close() } }),
+  })
+  assert.deepEqual(await sessionRequest.readJsonObject(split(10), bytes.length), { ok: true, body: { note: '₹' } })
+  assert.deepEqual(await sessionRequest.readJsonObject(split(10), bytes.length - 1), { ok: false, status: 413 })
+  assert.deepEqual(await sessionRequest.readJsonObject(split(10), bytes.length, 11), { ok: false, status: 413 })
+})
+
+const dummyChange = n => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`
+const dummyOwner = n => ({ id: `user-${n}`, email: `user-${n}@example.com`, collection: 'users' })
+
+function backupApi() {
+  const docs = []
+  let failure
+  const auth = loadSource('../src/lib/app-auth.ts', { 'next/headers': {}, payload: {}, '@/payload.config': {} })
+  const { LedgerBackups: collection } = loadSource('../src/collections/LedgerBackups.ts', {
+    payload: { APIError: Error }, '../lib/ledger-data': ledger,
+  })
+  const payload = {
+    async find({ user, overrideAccess, where, ...options }) {
+      assert.equal(options.collection, collection.slug)
+      assert.equal(options.sort, '-revision')
+      assert.equal(options.limit, 1)
+      assert.equal(overrideAccess, false)
+      const filter = collection.access.read({ req: { user } })
+      assert.deepEqual(where, filter)
+      return { docs: docs.filter(doc => doc.owner === filter.owner.equals).sort((a, b) => b.revision - a.revision).slice(0, 1) }
+    },
+    async create({ data, user, context, overrideAccess }) {
+      assert.equal(overrideAccess, false)
+      const req = { user, context }
+      assert.equal(collection.access.create({ req }), true)
+      const validated = collection.hooks.beforeValidate[0]({ data, req })
+      assert.deepEqual(data, validated)
+      if (failure === 'before') throw Error('fixture create failed')
+      if (docs.some(doc => doc.revisionKey === validated.revisionKey)) throw Error('fixture unique revision')
+      docs.push(validated)
+      if (failure === 'after') throw Error('fixture response lost after create')
+    },
+  }
+  const as = user => loadSource(`${appPath}api/mandi-backup/route.ts`, {
+    '@/lib/app-auth': { ...auth, appAuth: { currentUser: async () => user } },
+    '@/lib/ledger-data': ledger, '@/lib/session-request': sessionRequest,
+    '@/payload.config': {}, payload: { getPayload: async () => payload },
+  })
+  return { docs, as, collection, fail(mode) { failure = mode } }
+}
+
+const put = (body, headers = {}) => new Request('https://ledger.example/api/mandi-backup', {
+  method: 'PUT', body: typeof body === 'string' ? body : JSON.stringify(body),
+  headers: { 'content-type': 'application/json', ...headers },
+})
+const envelope = (user, revision = 0, change = 1, entries = [entry()]) =>
+  ({ accountId: user.id, revision, changeId: dummyChange(change), entries })
+
+test('backup write rejects invalid envelopes, oversized or malformed bodies and anonymous requests without appending', async () => {
+  const api = backupApi()
+  const user = dummyOwner(1)
+  const { PUT } = api.as(user)
+  assert.equal((await api.as(null).PUT(put(envelope(user)))).status, 401)
+  assert.equal((await PUT(put(envelope(user), { 'content-type': 'text/plain' }))).status, 403)
+  assert.equal((await PUT(put('{'))).status, 400)
+  assert.equal((await PUT(put('[]'))).status, 400)
+  assert.equal((await PUT(put(envelope(user, Number.MAX_SAFE_INTEGER)))).status, 400)
+  assert.equal((await PUT(put('{}', { 'content-length': '12000004' }))).status, 413)
+  assert.equal((await PUT(put(JSON.stringify({ padding: '₹'.repeat(4_000_000) })))).status, 413)
+  assert.deepEqual(api.docs, [])
+})
+
+test('mocked owners cannot cross-write, and stale and duplicate writes do not append', async () => {
+  const api = backupApi()
+  const a = dummyOwner(1), b = dummyOwner(2)
+  const ownerA = api.as(a), ownerB = api.as(b)
+  const saved = await ownerA.PUT(put(envelope(a)))
+  assert.equal(saved.status, 200)
+  const snapshot = (await saved.json()).snapshot
+  assert.equal((await ownerB.PUT(put(envelope(a)))).status, 400)
+  assert.deepEqual((await (await ownerB.GET()).json()).snapshot, ledger.emptySnapshot())
+  const savedB = await ownerB.PUT(put(envelope(b, 0, 1, [entry({ id: 'second-owner' })])))
+  assert.equal(savedB.status, 200)
+  assert.deepEqual((await (await ownerA.GET()).json()).snapshot, snapshot)
+  const stale = await ownerA.PUT(put(envelope(a, 0, 2)))
+  assert.equal(stale.status, 409)
+  assert.deepEqual((await stale.json()).snapshot, snapshot)
+  const retry = await ownerA.PUT(put(envelope(a)))
+  assert.equal(retry.status, 200)
+  assert.deepEqual((await retry.json()).snapshot, snapshot)
+  assert.equal(api.docs.length, 2)
+  for (const collection of [undefined, 'admins', 'users']) {
+    const req = { user: collection ? { ...a, collection } : undefined, context: {} }
+    for (const operation of ['create', 'delete', 'update']) assert.equal(api.collection.access[operation]({ req }), false)
+  }
+})
+
+test('mocked append contention preserves the winner and a lost acknowledgement is retryable', async () => {
+  const api = backupApi()
+  const user = dummyOwner(1)
+  const { PUT } = api.as(user)
+  const results = await Promise.all([PUT(put(envelope(user))), PUT(put(envelope(user, 0, 2)))])
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 409])
+  assert.deepEqual(await results[0].json(), await results[1].json())
+  assert.equal(api.docs.length, 1)
+  api.fail('before')
+  assert.equal((await PUT(put(envelope(user, 1, 3)))).status, 503)
+  assert.equal(api.docs.length, 1)
+  api.fail('after')
+  assert.equal((await PUT(put(envelope(user, 1, 3)))).status, 200)
+  assert.equal((await PUT(put(envelope(user, 1, 3)))).status, 200)
+  assert.equal(api.docs.length, 2)
+})
+
+const guestKey = 'mandi-khata-v1'
+const accountKey = 'mandi-active-account-v1'
+const cacheKey = owner => `mandi-backup-v1:${owner.id}`
+
+// Run the actual hook logic with deterministic React slots and in-memory browser
+// APIs. Nothing here opens the app, reads user storage, or starts a real request.
+function ledgerDevice(initial = new Map()) {
+  const slots = []
+  const effects = []
+  const downloads = []
+  let cursor = 0
+  let view
+  let network = async () => Response.json({}, { status: 401 })
+  let quota = false
+  const localStorage = {
+    getItem: key => initial.get(key) ?? null,
+    setItem(key, value) {
+      if (quota) throw new DOMException('dummy quota exceeded', 'QuotaExceededError')
+      initial.set(key, value)
+    },
+    removeItem: key => initial.delete(key),
+  }
+  const { useLedgerBackup } = loadSource(`${appPath}useLedgerBackup.ts`, {
+    '@/lib/ledger-data': ledger,
+    react: {
+      useState(value) {
+        const i = cursor++
+        if (!(i in slots)) slots[i] = value
+        return [slots[i], next => { slots[i] = next }]
+      },
+      useRef(value) {
+        const i = cursor++
+        return slots[i] ??= { current: value }
+      },
+      useCallback: fn => fn,
+      useEffect: fn => effects.push(fn),
+    },
+  }, '', {
+    localStorage,
+    fetch: (...args) => network(...args),
+    window: { setTimeout() {}, clearTimeout() {}, setInterval() {}, clearInterval() {}, addEventListener() {}, removeEventListener() {} },
+    URL: { createObjectURL(blob) { downloads.push(blob); return 'blob:fixture' }, revokeObjectURL() {} },
+    document: { createElement: () => ({ click() {} }) },
+  })
+  function render() {
+    cursor = 0
+    effects.length = 0
+    view = useLedgerBackup()
+    return view
+  }
+  return {
+    render, downloads,
+    async start() {
+      render()
+      effects[0]()
+      // Let the startup sync finish (including Response.json).
+      await new Promise(resolve => setImmediate(resolve))
+      return render()
+    },
+    setQuota(value) { quota = value },
+    setNetwork(handler) { network = handler },
+  }
+}
+
+test('mocked export creates a JSON file blob and restore retains previously stored payment history', async () => {
+  const saved = entry({ payments: [payment(35)] })
+  const source = ledgerDevice(new Map([[guestKey, JSON.stringify([saved])]]))
+  const sourceView = await source.start()
+  sourceView.download()
+  assert.equal(source.downloads[0].type, 'application/json')
+  const decoded = ledger.parseBackupFile(await source.downloads[0].text())
+  assert.deepEqual(decoded, [saved])
+  const prior = entry({ id: 'target-record', payments: [payment(100)] })
+  const stored = new Map([[guestKey, JSON.stringify([prior])]])
+  const target = ledgerDevice(stored)
+  const targetView = await target.start()
+  assert.deepEqual(targetView.restore([...decoded, { ...prior, payments: [] }], targetView.entries), { added: 1, skipped: 1 })
+  assert.deepEqual(JSON.parse(stored.get(guestKey)), [saved, prior])
+})
+
+test('mocked restore fails without changes on quota errors and detects a changed stored copy', async () => {
+  const current = entry({ payments: [payment(150)] })
+  const original = JSON.stringify([current])
+  const stored = new Map([[guestKey, original]])
+  const device = ledgerDevice(stored)
+  const view = await device.start()
+  const incoming = [entry({ id: 'incoming' })]
+  device.setQuota(true)
+  assert.match(view.restore(incoming, view.entries).error, /Could not save/)
+  assert.deepEqual(device.render().entries, [current])
+  assert.equal(stored.get(guestKey), original)
+  const otherTab = JSON.stringify([entry({ id: 'other-tab' }), current])
+  stored.set(guestKey, otherTab)
+  device.setQuota(false)
+  assert.match(view.restore(incoming, view.entries).error, /saved device copy has changed/)
+  assert.equal(stored.get(guestKey), otherTab)
+})
+
+test('mocked hook retains the local copy across network failure and a cloud write conflict', async () => {
+  const owner = dummyOwner(1)
+  const pending = { revision: 3, changeId: dummyChange(1), entries: [entry()], dirty: true }
+  const cloud = { revision: 4, changeId: dummyChange(2), entries: [entry({ id: 'remote-record' })] }
+  const raw = JSON.stringify(pending)
+  const stored = new Map([[accountKey, JSON.stringify(owner)], [cacheKey(owner), raw]])
+  const device = ledgerDevice(stored)
+  device.setNetwork(async () => { throw new TypeError('Failed to fetch') })
+  const view = await device.start()
+  assert.equal(view.phase, 'pending')
+  assert.match(view.cloudError, /offline/)
+  assert.equal(stored.get(cacheKey(owner)), raw)
+  let writes = 0
+  device.setNetwork(async (_path, { method, body }) => {
+    if (method === 'GET') return Response.json({ account: owner, snapshot: { ...cloud, revision: 3 } })
+    writes++
+    assert.deepEqual(JSON.parse(body), { ...pending, accountId: owner.id })
+    return Response.json({ snapshot: cloud }, { status: 409 })
+  })
+  await view.sync()
+  assert.equal(writes, 1)
+  assert.equal(device.render().phase, 'conflict')
+  assert.equal(stored.get(cacheKey(owner)), raw)
+})
+
+test('mocked hook handles a lost acknowledgement without writing the same cloud revision again', async () => {
+  const owner = dummyOwner(1)
+  const cloud = { revision: 4, changeId: dummyChange(1), entries: [entry()] }
+  const pending = { ...cloud, revision: 3, dirty: true }
+  const stored = new Map([[accountKey, JSON.stringify(owner)], [cacheKey(owner), JSON.stringify(pending)]])
+  const device = ledgerDevice(stored)
+  const calls = []
+  device.setNetwork(async (_path, { method }) => {
+    calls.push(method)
+    return Response.json({ account: owner, snapshot: cloud })
+  })
+  assert.equal((await device.start()).phase, 'synced')
+  assert.deepEqual(calls, ['GET'])
+  assert.deepEqual(JSON.parse(stored.get(cacheKey(owner))), cloud)
+})
+
+test('portable restore checks the selected file size before reading', () => {
+  const { PortableBackup } = loadSource(`${appPath}MandiApp.tsx`, {
+    '@/lib/ledger-data': ledger, './useLedgerBackup': {},
+    react: { useRef: current => ({ current }), useState: initial => [initial, value => { if (value) messages.push(value) }] },
+  }, '\nexport { PortableBackup }')
+  const messages = []
+  function find(node, type) {
+    if (Array.isArray(node)) return node.map(child => find(child, type)).find(Boolean)
+    if (node?.type === type) return node
+    if (node?.props) return find(node.props.children, type)
+  }
+  const input = find(PortableBackup({ backup: { entries: [] }, disabled: false }), 'input')
+  let read = false
+  input.props.onChange({ currentTarget: { files: [{ size: ledger.maxBackupFileBytes + 1, text() { read = true; return '{}' } }] } })
+  assert.equal(read, false)
+  assert.match(messages.at(-1).text, /exceeds 12 MB/)
+})
+
+test('app action callbacks create, record payment, edit without losing history, and delete a dummy purchase', async () => {
+  const device = ledgerDevice()
+  await device.start()
+  const state = []
+  let cursor = 0
+  const { default: App } = loadSource(`${appPath}MandiApp.tsx`, {
+    '@/lib/ledger-data': ledger, './useLedgerBackup': { useLedgerBackup: device.render },
+    react: {
+      useState(value) {
+        const i = cursor++
+        if (!(i in state)) state[i] = typeof value === 'function' ? value() : value
+        return [state[i], update => { state[i] = typeof update === 'function' ? update(state[i]) : update }]
+      },
+      useEffect() {},
+    },
+  }, '', { window: { scrollTo() {} } })
+  function find(predicate) {
+    function walk(node) {
+      if (Array.isArray(node)) return node.map(walk).find(Boolean)
+      if (!node?.props) return
+      return predicate(node) ? node : walk(node.props.children)
+    }
+    cursor = 0
+    const result = walk(App())
+    assert.ok(result, 'required action is present')
+    return result.props
+  }
+  const component = name => find(node => node.type.name === name)
+  find(node => node.type === 'button' && node.props.children?.includes?.('New Entry')).onClick()
+  const { id: _id, payments: _payments, ...draft } = entry()
+  component('EntryForm').update(draft)
+  component('EntryForm').onSave(0, { gross: '200', net: '190' })
+  assert.deepEqual(totals(device.render().entries), { purchases: 1857, paid: 0, pending: 1857, net: 190 })
+  component('LedgerCard').payment()
+  component('PaymentForm').save(payment(250))
+  component('LedgerCard').edit()
+  component('EntryForm').update({ rate: '11' })
+  component('EntryForm').onSave(0, { gross: '200', net: '190' })
+  const [edited] = device.render().entries
+  assert.deepEqual(edited.payments, [payment(250)])
+  assert.equal(amounts(edited).due, 1793.2)
+  component('LedgerCard').remove()
+  find(node => node.type === 'button' && node.props.children === 'Delete Entry').onClick()
+  assert.deepEqual(device.render().entries, [])
+})
+
+// Known gaps, deliberately not fixed in the live path until device backups are
+// confirmed. These executable TODOs use disposable data to record acceptance criteria.
+test('startup should preserve the exact raw corrupt value', { todo: 'requires verified device backups before live storage changes' }, async () => {
+  const damaged = '{"dummy-record":'
+  const stored = new Map([[guestKey, damaged]])
+  await ledgerDevice(stored).start()
+  assert.equal(stored.get(guestKey), damaged)
+})
+
+test('ordinary edits should not report persisted success on quota failure', { todo: 'requires guarded local writes and coordinated UI handling' }, async () => {
+  const stored = new Map([[guestKey, JSON.stringify([entry()])]])
+  const device = ledgerDevice(stored)
+  const view = await device.start()
+  device.setQuota(true)
+  assert.equal(view.setEntries(() => []), false)
+})
+
+test('an ordinary edit from a stale tab should leave the newer copy alone', { todo: 'requires cross-tab write coordination' }, async () => {
+  const stored = new Map([[guestKey, JSON.stringify([entry()])]])
+  const first = await ledgerDevice(stored).start()
+  const stale = await ledgerDevice(stored).start()
+  first.setEntries(records => [entry({ id: 'first-tab' }), ...records])
+  const newest = stored.get(guestKey)
+  stale.setEntries(records => [entry({ id: 'stale-tab' }), ...records])
+  assert.equal(stored.get(guestKey), newest)
 })

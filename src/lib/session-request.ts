@@ -11,11 +11,15 @@ export function isSessionOrigin(req: Request, previewUrl?: string) {
   return !!host && req.headers.get('sec-fetch-site') === 'same-origin' && origin === `https://${host}`
 }
 
-export async function readSessionBody(req: Request): Promise<
+export function readSessionBody(req: Request) {
+  return readJsonObject(req, sessionBodyLimit)
+}
+
+export async function readJsonObject(req: Request, maxBytes: number, maxCodeUnits = maxBytes): Promise<
   { ok: true; body: Record<string, unknown> } | { ok: false; status: 400 | 413 }
 > {
   const length = req.headers.get('content-length')
-  if (length && Number(length) > sessionBodyLimit) return { ok: false, status: 413 }
+  if (length && Number(length) > maxBytes) return { ok: false, status: 413 }
   if (!req.body) return { ok: false, status: 400 }
   const decoder = new TextDecoder('utf-8', { fatal: true })
   const reader = req.body.getReader()
@@ -26,10 +30,13 @@ export async function readSessionBody(req: Request): Promise<
       const { done, value } = await reader.read()
       if (done) break
       bytes += value.byteLength
-      if (bytes > sessionBodyLimit) return { ok: false, status: 413 }
+      if (bytes > maxBytes) return { ok: false, status: 413 }
       text += decoder.decode(value, { stream: true })
+      if (text.length > maxCodeUnits) return { ok: false, status: 413 }
     }
-    const body: unknown = JSON.parse(text + decoder.decode())
+    text += decoder.decode()
+    if (text.length > maxCodeUnits) return { ok: false, status: 413 }
+    const body: unknown = JSON.parse(text)
     if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, status: 400 }
     return { ok: true, body: body as Record<string, unknown> }
   } catch {

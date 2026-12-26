@@ -2,6 +2,11 @@ import { getPayload } from 'payload'
 import config from '@/payload.config'
 import { appAuth, cloudJson, isAppRequest } from '@/lib/app-auth'
 import { emptySnapshot, isChangeId, parseEntries } from '@/lib/ledger-data'
+import { readJsonObject } from '@/lib/session-request'
+
+// Retain the previous UTF-16 limit without imposing a smaller limit on
+// multilingual ledgers. Valid UTF-8 takes at most three bytes per code unit.
+const ledgerCodeUnitLimit = 4_000_000
 
 async function getBackup(user: NonNullable<Awaited<ReturnType<typeof appAuth.currentUser>>>) {
   const payload = await getPayload({ config })
@@ -30,12 +35,14 @@ export async function PUT(request: Request) {
   try {
     const user = await appAuth.currentUser()
     if (!user) return cloudJson({ error: 'Sign in again to sync.' }, 401)
-    const raw = await request.text()
-    if (raw.length > 4_000_000) return cloudJson({ error: 'This ledger is too large to sync. Download a local backup.' }, 413)
-    const body = JSON.parse(raw)
-    const entries = parseEntries(body?.entries)
-    const { changeId, revision } = body ?? {}
-    if (!entries || !isChangeId(changeId) || !Number.isSafeInteger(revision) || revision < 0 || body.accountId !== String(user.id)) {
+    const parsed = await readJsonObject(request, ledgerCodeUnitLimit * 3 + 3, ledgerCodeUnitLimit)
+    if (!parsed.ok) return parsed.status === 413
+      ? cloudJson({ error: 'This ledger is too large to sync. Download a local backup.' }, 413)
+      : cloudJson({ error: 'Invalid backup request.' }, 400)
+    const { entries: input, changeId, revision, accountId } = parsed.body
+    const entries = parseEntries(input)
+    if (!entries || !isChangeId(changeId) || typeof revision !== 'number' || !Number.isSafeInteger(revision) ||
+      revision < 0 || revision >= Number.MAX_SAFE_INTEGER || accountId !== String(user.id)) {
       return cloudJson({ error: 'The local backup is not valid for this account.' }, 400)
     }
     const head = await getBackup(user)
