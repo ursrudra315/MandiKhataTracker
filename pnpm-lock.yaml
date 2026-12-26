@@ -6,6 +6,8 @@ settings:
 
 overrides:
   monaco-editor@0.55.1>dompurify: 3.5.0
+  cross-spawn@7.0.6: 7.1.1
+  '@payloadcms/figma@1.0.0-beta.6>tar': 7.5.24
 
 importers:
 
@@ -1530,8 +1532,8 @@ packages:
     resolution: {integrity: sha512-ixNtAJndqh173VQ4KodSdJEI6nuioBWI0V1ITNKhZZsO0pEMoDxz539T4FTTbSZ/xIOSuDnzxLVRqBVSvPNE2g==}
     engines: {node: '>=18.0'}
 
-  cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+  cross-spawn@7.1.1:
+    resolution: {integrity: sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA==}
     engines: {node: '>= 8'}
 
   crypt@0.0.2:
@@ -2747,8 +2749,8 @@ packages:
   tar-stream@3.2.2:
     resolution: {integrity: sha512-+8NeqHRjQWH9nYlwo2gamAMImZCVzI4UoEgDpWorBt9OEfppiZn+uSkskzQKPWIZyji/C8fpWO7u69G0DX0tbg==}
 
-  tar@7.5.23:
-    resolution: {integrity: sha512-lkukzdoGngZHJZXxW4S/E4Fp9ghTDlyZXrQGRNoJ/LXvDKcXUTq2sg5yQe74po7Voea6n/IN09+wE/QvJMiifA==}
+  tar@7.5.24:
+    resolution: {integrity: sha512-to/OxuCk5DeVONcjjODT7aeoRq5NIPPlfPc0tNML+wLlnf6u5BcJz97Uukv3pT3jzorkFhUevylkAiBr+ZmV2w==}
     engines: {node: '>=18'}
 
   teex@1.0.1:
@@ -3748,7 +3750,7 @@ snapshots:
       archiver: 7.0.1(bare-buffer@3.7.3)
       arg: 5.0.2
       conf: 13.1.0
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.1
       dotenv: 16.6.1
       env-paths: 3.0.0
       jose: 6.2.18
@@ -3760,7 +3762,7 @@ snapshots:
       qs-esm: 8.0.2
       react: 19.3.1
       skills: 1.4.4
-      tar: 7.5.23
+      tar: 7.5.24
       terminal-link: 5.0.0
       ts-morph: 27.0.2
     optionalDependencies:
@@ -4337,7 +4339,7 @@ snapshots:
 
   croner@10.0.1: {}
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.1:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -4563,7 +4565,7 @@ snapshots:
 
   foreground-child@3.3.1:
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.1
       signal-exit: 4.1.0
 
   fsevents@2.3.3:
@@ -5713,7 +5715,7 @@ snapshots:
       - bare-buffer
       - react-native-b4a
 
-  tar@7.5.23:
+  tar@7.5.24:
     dependencies:
       '@isaacs/fs-minipass': 4.0.1
       chownr: 3.0.0

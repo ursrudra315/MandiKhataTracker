@@ -33,7 +33,7 @@ export function createAppAuth(collection: 'users') {
 export const appAuth = createAppAuth('users')
 
 export function cloudJson(value: unknown, status = 200) {
-  return Response.json(value, { status, headers: { 'Cache-Control': 'private, no-store' } })
+  return Response.json(value, { status, headers: { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } })
 }
 
 export function isAppRequest(req: Request) {
